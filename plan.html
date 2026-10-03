@@ -36,10 +36,11 @@ li { margin:5px 0; }
 <body>
 <header>
 <h1>spacemit-rs: Embassy on SpacemiT K1 and K3 auxiliary cores</h1>
-<p class="small">Research snapshot: 3 October 2026. Planning repository, not an implemented or hardware-validated port.</p>
+<p class="small">Research snapshot: 3 October 2026. Implemented and software-validated libraries and linked firmware. No hardware validation or physical Linux end-to-end completion.</p>
 </header>
-<div class="note"><strong>Recommendation:</strong> follow Kyanite's <code>spacemit-data → generated spacemit-pac → embassy-spacemit → mcu-runtime</code> architecture. Import register candidates from the official Markdown user manuals, review them against vendor C and the auxiliary-core address view, then generate the PAC with Kyanite's chiptool fork. Keep separate K1/N308 and K3/RT24 runtime backends. Bring up K3 core 1 first, retain vendor ESOS on core 0, then bring up K1. Core-0 management replacement remains a later milestone.</div>
-<p><strong>Created now:</strong> a local Git-backed Jujutsu repository named <code>spacemit-rs</code>, a README, this plan, pinned source references, ignore rules, and Apache-2.0/MIT license files. No GitHub repository has been published, no vendor source has been imported, and no firmware support is claimed. The crate layout below is proposed rather than generated scaffolding.</p>
+<div class="note"><strong>Architecture:</strong> follows Kyanite's <code>spacemit-data → generated spacemit-pac → embassy-spacemit → mcu-runtime</code> architecture. Import register candidates from the official Markdown user manuals, review them against vendor C and the auxiliary-core address view, then generate the PAC with Kyanite's chiptool fork. Keep separate K1/N308 and K3/RT24 runtime backends. Bring up K3 core 1 first, retain vendor ESOS on core 0, then bring up K1. Core-0 management replacement remains a later milestone.</div>
+<p><strong>Implemented:</strong> generated sibling PAC, independent N308/RT24 runtime, Embassy timer/executor and mailbox HAL, checked RPMsg/RPMI libraries, and linked K1, K3 core 1 and experimental core 0 images. Native core 0 implements only RPMI Base discovery and never signals management-ready. The default deployment direction remains vendor core 0 plus Rust core 1. No repository publication or hardware boot is claimed.</p>
+<div class="warning"><strong>Not deployable as shipped:</strong> every image contains an absent board contract and halts before peripheral MMIO, queue initialization or readiness. Host request/response simulators, C fixtures, generic RV64 QEMU tests and structural FITs are software evidence only. Actual board/DTB, AP/remote/DA mappings, cache attributes, inherited clocks, IRQ ownership, matched host revisions and disabled PM paths remain unresolved. See <a href="#questions">physical input handoff</a> and <a href="#validation">software validation boundaries</a>; the repository layout lists the implementation guides.</div>
 <nav aria-label="Contents">
 <a href="#scope">Scope</a><a href="#reference">C reference findings</a><a href="#memory">Memory and boot</a><a href="#data">Docs and automation</a><a href="#design">Rust design</a><a href="#milestones">Milestones</a><a href="#validation">Validation</a><a href="#questions">Open decisions</a><a href="#sources">Sources</a>
 </nav>
@@ -54,7 +55,7 @@ li { margin:5px 0; }
 <tr><td>K3 RT24 core 1</td><td>Same ISA, independent image and memory region, with <code>mhartid=1</code> assigned by the loader. RT24 firmware uses PLIC external interrupts and a CLINT-style machine timer. <a href="#s-rt24">[R]</a> <a href="#s-loader3">[B3]</a></td><td><code>riscv64gc-unknown-none-elf</code>. First hardware target. Its nonzero hart ID must not send it into a generic runtime's secondary-hart parking loop.</td></tr>
 </tbody></table></div>
 <p>The K3 datasheet identifies RT24 as a CVA6-based, six-stage, in-order RV64GC core. Do not confuse its interrupt controller with the AIA/APLIC hardware described for the X100/A100 cores. K1's X60 CPUs, K3's X100 application CPUs, and K3's A100 AI cores are out of scope. <a href="#s-datasheets">[DS]</a></p>
-<p><strong>Initial deliverable:</strong> bare-metal <code>no_std</code> Rust firmware with working startup/traps, UART, interrupt-driven Embassy time, GPIO, mailbox notifications, and a small board-specific smoke image. Subsequent milestones add Linux-compatible RPMsg and practical I²C/SPI/PWM/watchdog drivers.</p>
+<p><strong>Delivered software scope:</strong> allocator-free <code>no_std</code> startup/traps, polling UART, native Embassy time/executor, bounded mailbox callbacks, RPMsg name service/echo and RPMI wire services with unsupported physical backends. GPIO, I²C, SPI, PWM, watchdog, clock/reset and pinmux drivers are not delivered. Linked firmware and software request/response tests do not demonstrate physical Linux communication.</p>
 <p><strong>Not initial scope:</strong> Linux on the main CPUs, DDR initialization, a new bootloader, full ESOS replacement, SMP, secure-boot infrastructure, EtherCAT/Ethernet, audio, or broad CAN/DMA coverage. Maintain a clear distinction between “Embassy runs” and “the system-management firmware can be replaced.”</p>
 </section>
 
@@ -62,7 +63,7 @@ li { margin:5px 0; }
 <h2>2. What the existing projects and reference C code do</h2>
 <h3>Kyanite organization pattern</h3>
 <p><code>aspeed-rs</code> provides the HAL library; <code>aspeed-data</code> supplies register descriptions/PACs; <code>mcu-runtime</code> carries firmware applications and image tools. The reviewed local ASPEED RV32 implementation explicitly handles SoC-specific startup, traps and an Embassy time driver. Adopt that separation and public HAL shape, not its ASPEED register addresses, ibex vector table, or custom timer. Its README still points to the old <code>aspeed-mcu-runtime</code> name. <a href="#s-kyanite">[K]</a></p>
-<p>Use a separate <code>spacemit-data</code> repository from the first implementation milestone: versioned chiptool register YAML, auxiliary-core chip descriptions, provenance, transforms and generated <code>spacemit-pac</code>. This <code>spacemit-rs</code> repository owns the HAL, runtime, smoke firmware and image packaging. Production applications live in <code>mcu-runtime</code>. This replaces the earlier handwritten-register recommendation; do not maintain a duplicate <code>tock-registers</code> register map alongside the generated PAC. The new data repository is proposed, not created in this planning update. <a href="#s-data">[DATA]</a></p>
+<p>Use a separate <code>spacemit-data</code> repository from the first implementation milestone: versioned chiptool register YAML, auxiliary-core chip descriptions, provenance, transforms and generated <code>spacemit-pac</code>. This <code>spacemit-rs</code> repository owns the HAL, runtime, smoke firmware and image packaging. Production applications live in <code>mcu-runtime</code>. This replaces the earlier handwritten-register recommendation; do not maintain a duplicate <code>tock-registers</code> register map alongside the generated PAC. The sibling data repository now supplies source-reviewed YAML, a pinned deterministic generator and the generated PAC, with separate provenance and checks. <a href="#s-data">[DATA]</a></p>
 <h3>Vendor source baseline</h3>
 <p>The public <code>spacemit-com/esos</code> branch <code>k3-br-v1.0.y</code> contains <strong>both</strong> N308/K1 and RT24/K3 support. This is better than assuming K1 code is unavailable because the README says it ships with the SDK. It is an RT-Thread-based energy and real-time management system, not just a peripheral SDK. K3 also uses an <code>esos-lite</code> companion for low-power functionality. Pin matched source revisions before reproducing the C baseline. <a href="#s-esos">[E]</a> <a href="#s-lite">[L]</a></p>
 <div class="table"><table>
@@ -125,7 +126,7 @@ li { margin:5px 0; }
 </tbody></table></div>
 <p>A conservative temporary line-based reader recovered <strong>89 field tables and 548 field rows</strong> from these four chapters, retaining offsets, access labels, resets, descriptions and source lines. It rejected three mailbox rows with missing or non-ASCII closing delimiters rather than silently accepting them. These are mechanical extraction counts, not verified register coverage or a production importer. The timer/watchdog chapter covers APB/PMU/secure timers, not RT24's machine timer; CLINT/ECLIC definitions still require the matched core/controller sources and programming documentation.</p>
 <p>Two unaliased K3 UART registers, <code>LSR +0x14</code> and <code>SCRATCHPAD +0x1c</code>, supplied nine nonreserved fields for a candidate chiptool IR. With reviewed 32-bit register width, the pinned Kyanite chiptool fork built successfully, <code>chiptool check</code> accepted the IR, and <code>gen-block --arch risc-v --no-defmt</code> generated typed Rust. Two generation runs matched byte-for-byte; the generated block compiled as a <code>no_std</code> library using edition 2024 on the host. No MMIO was accessed. This proves the narrow Markdown → IR → Rust path, <strong>not</strong> complete chip generation, RV32/RV64 compilation or hardware correctness. Probe code/output stayed in research scratch storage, not this repository.</p>
-<h3>Proposed automated pipeline</h3>
+<h3>Automated pipeline and remaining review gates</h3>
 <pre aria-label="Register generation pipeline">Pinned official Markdown + matched C headers/DT/loader
   → deterministic extraction into candidate records + provenance
   → explicit reviewed corrections, aliases and address-view choices
@@ -154,33 +155,28 @@ li { margin:5px 0; }
 </section>
 
 <section id="design">
-<h2>5. Proposed repository and Rust architecture</h2>
-<pre aria-label="Proposed repository layout">spacemit-data/             separate proposed repository
-  data/chips/              k1_rcpu, k3_rcpu0, k3_rcpu1 descriptions
-  data/registers/          reviewed, versioned chiptool YAML
-  provenance/              source pins, semantic metadata, corrections
-  transforms/              chiptool normalization
-  spacemit-data-gen/       pinned importer/generator integration
+<h2>5. Implemented repository and remaining Rust design gates</h2>
+<pre aria-label="Implemented repository layout">spacemit-data/             separate implemented repository
+  data/chips/              per-core descriptors
+  data/registers/          reviewed chiptool YAML
+  provenance/              source pins, semantics and corrections
+  spacemit-data-gen/       pinned generator and retained Cargo.lock
   spacemit-pac/            GENERATED Rust PAC, never hand-edited
 
-spacemit-rs/               this planning repository
-  embassy-spacemit/         no_std HAL consuming spacemit-pac
-    src/chip/k1/           ECLIC, Nuclei CSRs, timer, address map
-    src/chip/k3/           PLIC, CLINT-style timer, hart-specific map
-    src/                   UART, GPIO, clock/reset, pinmux, mailbox
-    src/time_driver.rs     Embassy time integration, backend-specific alarm
-  spacemit-rt/             minimal startup/trap glue for N308 and RT24
-  spacemit-ipc/            resource table, VirtIO/RPMsg; only when needed
-  firmware/                small board-specific bring-up binaries
-    k1-rcpu/
-    k3-rcpu0/              added when management contracts are ready
-    k3-rcpu1/
-  tools/                   host-side ELF/FIT checks and packaging
-  docs/                    source pins, boot/memory/ownership contracts
+spacemit-rs/
+  embassy-spacemit/        polling UART, controller, timer, mailbox, executor
+  spacemit-rt/             separate startup/traps and linker contracts
+  spacemit-ipc/            writable resource table, split queues, RPMsg
+  spacemit-rpmi/           wire services and queues; physical ops unsupported
+  firmware/                shared integration and three feature-selected images
+  tools/                   source/C fixtures, ELF gates, software-only FIT tests
+  docs/                    pins and unresolved physical-input guide/template
+  Cargo.lock               locked tested released dependencies
+  rust-toolchain.toml      Rust 1.98.1 and both hard-float targets
   plan.html</pre>
-<p><code>spacemit-rt</code> can start as runtime modules in the HAL if that is simpler; extract it only when startup/linker ownership warrants a separate crate. <code>spacemit-ipc</code> is also a milestone addition, not a prerequisite for printing a UART banner. Do not create empty crates or pretend register PACs are complete.</p>
+<p>These are implemented crates, not empty scaffolding. The PAC covers only the reviewed UART, controller, timer, mailbox and boot-register subset. The firmware supplies concrete task, volatile-memory and mailbox adapters; physical board/cache contracts remain external and fail closed. No RT-Thread/OpenAMP/librpmi firmware FFI or allocator is used.</p>
 <ul>
-<li><strong>Workspace:</strong> Rust edition 2024, resolver 3; <code>no_std</code> libraries, no allocator in the first HAL/demo. Pin an actually tested Rust toolchain and all Embassy crates to a compatible release set or one reviewed Git revision. Commit firmware/tool lockfiles. The current Embassy research baseline is recorded, not certified as the final dependency set.</li>
+<li><strong>Workspace:</strong> Rust edition 2024, resolver 3, <code>no_std</code>, no allocator; tested Rust <code>1.98.1</code> is pinned with RV32/RV64 targets. The root Cargo.lock and validated data-generator lock retain the actual released Embassy dependencies, not the earlier research Git baseline. The former whole-project Rust 1.85 claim was removed after HAL dependency compilation failed on that version.</li>
 <li><strong>Feature model:</strong> mutually exclusive <code>k1-rcpu</code>, <code>k3-rcpu0</code>, <code>k3-rcpu1</code>; board/pin policy belongs to firmware. Reject invalid SoC/target combinations and missing/ambiguous chip selection. Do not test incompatible chip features through a blanket <code>--all-features</code>.</li>
 <li><strong>MMIO:</strong> consume generated <code>spacemit-pac</code> accessors from reviewed chiptool YAML, following ASPEED. Do not duplicate PAC blocks by hand in <code>tock-registers</code>. Typed access is necessary but not a complete side-effect or ownership model: document widths, aliases, W1C/W1S, reserved-bit rules and read side effects; use audited helpers rather than generic <code>modify</code> on such registers. Use <code>riscv</code> for standard CSRs and narrowly scoped assembly for vendor CSRs/traps. Keep raw volatile accesses inside the generated access layer or a documented exceptional backend, not scattered throughout drivers.</li>
 <li><strong>Peripherals:</strong> singleton tokens obtained through one initialization path; drivers own their tokens and IRQ bindings. Shared AP/RT24 peripherals require explicit ownership, not just a Rust singleton within one image. Local interrupt masking does not synchronize with Linux or another core.</li>
@@ -199,7 +195,8 @@ spacemit-rs/               this planning repository
 </section>
 
 <section id="milestones">
-<h2>6. Dependency-ordered implementation milestones</h2>
+<h2>6. Remaining hardware and capability milestones</h2>
+<p><strong>Status boundary:</strong> M0a's narrow generation/software gates are implemented. M1-M4 have runtime/HAL/protocol foundations, linked images and software tests, but their physical boot/traffic exit criteria below remain unfulfilled. M0 board contracts, M5 peripherals and M6 management/PM replacement remain open. This table is a future acceptance roadmap, not a claim that Linux or physical timers/mailboxes work.</p>
 <div class="table"><table>
 <thead><tr><th>Milestone</th><th>Work</th><th>Exit criterion</th></tr></thead>
 <tbody>
@@ -224,20 +221,20 @@ spacemit-rs/               this planning repository
 <li><strong>Hardware acceptance:</strong> cold boot/recovery; deliberate exception; counter/IRQ timing measured against an external timebase; simultaneous UART RX, timer and mailbox interrupts; empty/full/coalesced notifications; AP↔RCPU shared-memory stress; ownership of UART/GPIO/clock gates; fatal-error reset recovery.</li>
 <li><strong>Race and cancellation tests:</strong> task wakes just before idle, IRQ before waker registration, alarm scheduled in the past, close deadlines during compare update, UART/I²C future cancellation, bounded ISR service under load. Confirm hard-float register state is not corrupted across traps.</li>
 <li><strong>Host management gates:</strong> Linux boots and remains usable with the chosen image pair. Unsupported sleep paths are prevented explicitly, not left to timeout. Core-0 readiness is signalled only after required services are actually ready. Suspend/hibernate tests begin only after management parity.</li>
-<li><strong>CI:</strong> match Kyanite's Dagger-oriented approach once real crates exist, with a lightweight local entry point using the same build commands. Add compile, host-unit-test and ELF/FIT-validation jobs; keep hardware tests separately labeled. Pin containers/toolchains and check current action majors when adding GitHub workflows. No workflow is being invented in this planning change.</li>
+<li><strong>CI:</strong> match Kyanite's Dagger-oriented approach once real crates exist, with a lightweight local entry point using the same build commands. Add compile, host-unit-test and ELF/FIT-validation jobs; keep hardware tests separately labeled. Pin containers/toolchains and check current action majors when adding GitHub workflows. The local <code>tools/check.sh</code> gate exists; no hosted workflow or publication is claimed.</li>
 </ul>
-<p>QEMU can help with generic RISC-V runtime or protocol logic, but no reviewed evidence establishes faithful emulation of these SoCs' ECLIC/PLIC banks, mailbox, cache mapping or PM behavior. It cannot substitute for board bring-up. Only the two-register generated block was host-compiled in the feasibility probe. No target firmware has been compiled, executed or flashed as part of this report.</p>
+<p><strong>Software validation:</strong> <code>tools/check.sh</code> runs component host tests, source hashes/C ABI checks, both hard-float targets, all three debug/release firmware links, ELF/resource validation and deterministic structural FIT tests. The integrated simulator exercises production RPMsg echo/backpressure and RPMI volatile queues against all seven exact unmodified-C Base responses. Runtime QEMU executes generic RV64 startup/data/BSS/GPR/FPR/fcsr/trap return on harts 0 and 1. No reviewed evidence establishes faithful SpacemiT ECLIC/PLIC banks, mailbox, cache mapping or PM emulation. No firmware was physically flashed or booted under Linux; software FIT fixtures are explicitly non-deployable.</p>
 <h3>Licensing and source hygiene</h3>
 <p>The publicly downloadable datasheet PDFs carry “all rights reserved” and confidentiality notices, and no root license was found in the reviewed documentation tree. Public availability is not an open-data license. Link documents rather than checking in PDFs or copied descriptions; confirm rights before publishing extracted tables or substantial text. Keep the importer capable of using a local document cache and record provenance without wholesale source duplication.</p>
 <p>Original Rust work follows Kyanite's <strong>Apache-2.0 OR MIT</strong> convention. ESOS's hardware files commonly use Apache-2.0; Nuclei startup retains its attribution; bundled librpmi uses BSD-2-Clause; Linux/U-Boot and other bundled components require their own per-file review. Do not relabel imported C/assembly as dual-licensed. Prefer source links and documented hardware facts to wholesale copying. Keep proprietary SDK inputs, signing material and board recovery images outside the repository; do not import vendor sample private keys. <a href="#s-license">[LIC]</a></p>
 </section>
 
 <section id="questions">
-<h2>8. Open decisions and first implementation handoff</h2>
+<h2>8. Unresolved physical inputs and next acceptance handoff</h2>
 <div class="table"><table>
 <thead><tr><th>Decision / uncertainty</th><th>Default or next action</th></tr></thead>
 <tbody>
-<tr><td>Which physical boards and silicon revisions?</td><td>The public deb1 K3 DT is a worked reference, not a declaration of your hardware. Pick the actual K1 and K3 board, UART pins, debug transport and recovery mechanism before writing register maps.</td></tr>
+<tr><td>Which physical boards and silicon revisions?</td><td>The public deb1 K3 DT is a worked reference, not a declaration of your hardware. Pick the actual K1 and K3 board, UART pins, debug transport and recovery mechanism before enabling physical adapters.</td></tr>
 <tr><td>Auxiliary firmware versus complete system management?</td><td>Default to Embassy on K1 RCPU and K3 core 1, with core 0 retained. Keep eventual core-0 support in scope but behind M6. If full Rust-managed boot is the requirement, budget RPMI and power policy as first-class work.</td></tr>
 <tr><td>Matched host stack and loading authority?</td><td>Record bootloader/kernel commits and DTs from the actual board. Check whether images are signed and whether development firmware can be loaded. Do not bypass a boot verification policy. Public repositories are research inputs, not proof that a deployed board uses those revisions.</td></tr>
 <tr><td>Shared memory, cache aliases and reserved regions?</td><td>Resolve AP/RCPU translation and the suspicious K3 DT values. Start with confirmed uncached shared mappings if available; otherwise implement measured cache maintenance. Freeze these contracts before RPMsg.</td></tr>
@@ -245,7 +242,7 @@ spacemit-rs/               this planning repository
 <tr><td>Documentation conflicts and extraction rights?</td><td>Resolve UART alias/access details, incomplete bit ranges and the specific RCPU mailbox instance. Seek a vendor machine-readable register source and clarification of documentation/data redistribution terms. Keep unreviewed registers out of the PAC rather than guessing.</td></tr>
 <tr><td>Repository publication?</td><td>Local repository is created now. Suggested GitHub name: <code>kyanitecomputer/spacemit-rs</code>. Publication, remote configuration and pushes remain a separate action; no remote is created by this plan.</td></tr>
 </tbody></table></div>
-<div class="note"><strong>Next coding task:</strong> start M0a's narrow <code>spacemit-data</code> importer/PAC while completing M0 on the selected K3 board. With verified UART data and boot contracts, implement the smallest core-1 ELF that boots through the vendor FIT path, supplies the exact SPL-ready handshake and prints a UART banner. Do not block bring-up on a giant whole-SoC PAC or a rewrite of ESOS services.</div>
+<div class="note"><strong>Next acceptance task:</strong> obtain the actual reviewed board/DTB/cache/address/clock/host inputs listed in this section and the repository's physical-contract template, together with the real matched vendor core-0 ELF and vendor FIT recipe/DTB set. Preserve vendor management, disable unsupported host suspend/hibernate paths and independently review the physical adapter before enabling firmware initialization. Base-only native core 0, fences alone or a synthetic FIT cannot satisfy these gates.</div>
 </section>
 
 <section id="sources">
@@ -256,7 +253,7 @@ spacemit-rs/               this planning repository
 <li id="s-data"><strong>[DATA] ASPEED data → PAC reference:</strong> <a href="https://github.com/kyanitecomputer/aspeed-data/tree/f881d5e09efa02a9f39a667e878cc9415dbbd7e1" target="_blank" rel="noopener noreferrer">pinned repository</a>; <a href="https://github.com/kyanitecomputer/aspeed-data/blob/f881d5e09efa02a9f39a667e878cc9415dbbd7e1/docs/architecture.md" target="_blank" rel="noopener noreferrer">architecture and versioned-block model</a>; <a href="https://github.com/kyanitecomputer/aspeed-data/blob/f881d5e09efa02a9f39a667e878cc9415dbbd7e1/aspeed-data-gen/src/main.rs" target="_blank" rel="noopener noreferrer">namespace/merge/transform/render generator</a>. Local generator/schema also inspected; local files can differ from this pin.</li>
 <li id="s-chiptool"><strong>[CT] Kyanite chiptool fork:</strong> <a href="https://github.com/kyanitecomputer/chiptool/tree/4e232f0ac28f18f0901ae930dabf2b5b62e1a05f" target="_blank" rel="noopener noreferrer">pinned generator</a>; <a href="https://github.com/kyanitecomputer/chiptool/blob/4e232f0ac28f18f0901ae930dabf2b5b62e1a05f/src/ir.rs" target="_blank" rel="noopener noreferrer">IR schema</a>; <a href="https://github.com/kyanitecomputer/chiptool/blob/4e232f0ac28f18f0901ae930dabf2b5b62e1a05f/src/generate/rust/common.rs" target="_blank" rel="noopener noreferrer">register access and modify implementation</a>; <a href="https://github.com/kyanitecomputer/chiptool/blob/4e232f0ac28f18f0901ae930dabf2b5b62e1a05f/src/generate/rust/device.rs" target="_blank" rel="noopener noreferrer">RISC-V interrupt/runtime and address rendering</a>. Built and used in the narrow generation probe.</li>
 <li id="s-esos"><strong>[E] ESOS baseline:</strong> <a href="https://github.com/spacemit-com/esos/blob/e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b/README.md" target="_blank" rel="noopener noreferrer">README: core inventory, builds, driver status</a>; <a href="https://github.com/spacemit-com/esos/tree/e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b/bsp/spacemit" target="_blank" rel="noopener noreferrer">SpacemiT BSP</a>.</li>
-<li id="s-flags"><strong>[F] C ISA/ABI flags:</strong> <a href="https://github.com/spacemit-com/esos/blob/e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b/bsp/spacemit/rtconfig.py" target="_blank" rel="noopener noreferrer">rtconfig.py</a>. Rust target names were also checked against the installed compiler's target list; no cross-build was performed.</li>
+<li id="s-flags"><strong>[F] C ISA/ABI flags:</strong> <a href="https://github.com/spacemit-com/esos/blob/e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b/bsp/spacemit/rtconfig.py" target="_blank" rel="noopener noreferrer">rtconfig.py</a>. Both hard-float targets now cross-build and link in the software matrix; physical ISA/controller behavior remains unverified.</li>
 <li id="s-datasheets"><strong>[DS] Datasheets:</strong> <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k1/k1_docs/k1_ds.md" target="_blank" rel="noopener noreferrer">K1 RCPU/SRAM/power domains</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_ds.md" target="_blank" rel="noopener noreferrer">K3 RT24 architecture</a>.</li>
 <li id="s-manuals"><strong>[UM] Official user manuals:</strong> <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k1/k1_docs/k1_usermanual/index.md" target="_blank" rel="noopener noreferrer">K1 contents / official PDF link</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k1/k1_docs/k1_usermanual/00_preface.md" target="_blank" rel="noopener noreferrer">K1 manual revision history</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/index.md" target="_blank" rel="noopener noreferrer">K3 contents / official PDF link</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/00_preface.md" target="_blank" rel="noopener noreferrer">K3 manual revision history</a>.</li>
 <li id="s-register-docs"><strong>[REG] Register extraction chapters:</strong> <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k1/k1_docs/k1_usermanual/14.RCPU_Subsystem.md" target="_blank" rel="noopener noreferrer">K1 RCPU</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k1/k1_docs/k1_usermanual/6.Address_Mapping.md" target="_blank" rel="noopener noreferrer">K1 address views</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/14_connectivity/uart.md" target="_blank" rel="noopener noreferrer">K3 UART</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/16_peripherals/timer_watchdog.md" target="_blank" rel="noopener noreferrer">K3 timer/watchdog</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/16_peripherals/mailbox.md" target="_blank" rel="noopener noreferrer">K3 mailbox</a>; <a href="https://github.com/spacemit-com/docs-chip/blob/99fc06777f48f8b2c2f901c2af8056b603645b6c/en/key_stone/k3/k3_docs/k3_usermanual/06_address_map.md" target="_blank" rel="noopener noreferrer">K3 address views</a>.</li>

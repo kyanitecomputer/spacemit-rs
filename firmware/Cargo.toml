@@ -1,0 +1,36 @@
+[package]
+name = "spacemit-firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+k1-rcpu = ["board", "embassy-spacemit/k1-rcpu", "spacemit-pac/k1-rcpu", "spacemit-rt/n308"]
+k3-rcpu1 = ["board", "embassy-spacemit/k3-rcpu1", "spacemit-pac/k3-rcpu1", "spacemit-rt/rt24-core1"]
+k3-rcpu0-experimental = ["board", "embassy-spacemit/k3-rcpu0", "spacemit-pac/k3-rcpu0", "spacemit-rt/rt24-core0"]
+board = ["dep:embassy-spacemit", "dep:spacemit-pac", "dep:spacemit-rt", "dep:critical-section", "dep:embassy-executor", "dep:embassy-time", "dep:embassy-sync", "dep:embassy-futures", "dep:static_cell", "dep:sha2"]
+
+[dependencies]
+spacemit-ipc = { path = "../spacemit-ipc" }
+spacemit-rpmi = { path = "../spacemit-rpmi" }
+zerocopy.workspace = true
+embassy-spacemit = { path = "../embassy-spacemit", features = ["executor", "time-driver"], optional = true }
+spacemit-pac = { workspace = true, optional = true }
+spacemit-rt = { path = "../spacemit-rt", optional = true }
+critical-section = { version = "1.2", features = ["restore-state-usize"], optional = true }
+embassy-executor = { version = "0.10", default-features = false, optional = true }
+embassy-time = { version = "0.5.1", optional = true }
+embassy-sync = { version = "0.8", optional = true }
+embassy-futures = { version = "0.1", optional = true }
+static_cell = { version = "2", optional = true }
+sha2 = { version = "0.10", default-features = false, optional = true }
+
+[[bin]]
+name = "auxiliary"
+path = "src/main.rs"
+required-features = ["board"]
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,156 @@
+# embassy-spacemit
+
+`no_std`, allocator-free auxiliary-core HAL consuming the sibling **generated**
+`spacemit-pac`. Edition 2024. It is a source-backed foundation, **not tested on
+silicon** and not a complete Linux management/PM replacement. Host tests execute
+state/arithmetic and an actual `embassy_time::Timer` future against a deterministic
+clock; firmware builds compile the typed PAC accesses, without exercising MMIO.
+
+## Feature/target contract
+
+Use `--no-default-features` and exactly one chip:
+
+| Feature | Rust target | Native Embassy tick | Controller |
+| --- | --- | --- | --- |
+| `k1-rcpu` | `riscv32imafc-unknown-none-elf` | 131072 Hz | N308 ECLIC |
+| `k3-rcpu0` | `riscv64gc-unknown-none-elf` | 24 MHz | RT24 PLIC, hart 0 bank |
+| `k3-rcpu1` | `riscv64gc-unknown-none-elf` | 24 MHz | RT24 PLIC, hart 1 bank |
+
+`time-driver` installs the unique global Embassy time symbols. `executor` installs
+`__pender` and uses Embassy's raw executor, without the upstream RV32-only platform
+backend. Do not enable another Embassy time driver or platform executor. The
+crate inherits the integrated workspace Rust 1.98.1 requirement and pin.
+The former whole-project Rust 1.85 claim was removed after HAL dependency failure. Neither time-driver nor firmware tests enable `std`;
+`critical-section/std` is dev-only. Shared wire formats are owned by IPC/RPMI,
+not copied into this HAL (no bespoke register blocks or shared structs).
+
+## Board/runtime integration sequence
+
+1. Startup establishes machine mode, stack/BSS, the selected primary `mhartid`,
+   trap routing and the required cache/MMIO mappings. Do not park K3 hart 1 as a
+   secondary SMP hart. Implement local-interrupt critical sections that restore
+   the previous MIE state; the HAL deliberately does not install a competing
+   implementation. Keep global IRQs disabled during setup.
+2. Reserve each instance used against Linux **and the other independent image**.
+   `unsafe { Peripherals::take() }` is a one-time, non-clone ownership boundary;
+   it writes no MMIO. Discard unused tokens. This only enforces ownership inside
+   one image, not a global hardware mutex. Board assumptions are its safety
+   contract, not guessed by the HAL.
+3. `Uart::inherited(p.uart0)` preserves the loader baud/FIFO setup. Use
+   `try_write`, `try_read`, `write_byte(byte, attempts)`, `flush(attempts)` for
+   diagnosis. These are **polling**, not async. Optional
+   `unsafe uart.configure_8n1_idle(actual_input_hz, baud)` requires the board to
+   establish idle/no concurrent ISR. The reviewed PAC lacks a USR busy accessor.
+   This changes the UART divisor/format/IER, never clock gates/rates/reset/pins.
+   Final IER=0x40 retains the vendor UART-enable bit while disabling IRQs; zero
+   would disable polling too. Reads/writes/flush retain a single LSR error
+   snapshot; read/write DLAB aliasing is rejected.
+4. `timer::init(p.timer)` installs the native time driver; it does not reset the
+   counter or change the timer source. N308 stopped/auto-clear mode is rejected
+   explicitly rather than repaired by changing an unowned clock. Confirm the
+   inherited frequency on the selected board (N308 131072 Hz, RT24 24 MHz).
+   `now()` before init returns zero without accessing MMIO; pre-init scheduled
+   wakers are retained and serviced at init. Scheduling `Timer` after init is the
+   recommended order. Timer IRQs must remain disabled until init completes.
+5. `controllers::InterruptController::init(p.interrupts)` configures only the
+   owning controller. N308 discovers its region using vendor CSRs with the
+   source fallback addresses. INFO bounds both interrupt count and control width;
+   the public window is additionally limited to the generated enum 0..68.
+   Call `enable_timer()` for ECLIC IRQ 7 (non-vectored, level triggered). Map actual
+   board ECLIC IRQs explicitly using `enable_level(irq, level)`; do not guess a
+   DT +19 conversion. RT24 uses generated hart-banked bases directly; call
+   `enable(source, confirmed_priority)` for the selected mailbox source. Runtime
+   enables the local MTIE/MEIE bits as appropriate, then restores/enables MIE.
+6. Runtime's machine-timer hook (RT24) / non-vector IRQ7 hook (N308) calls
+   **`timer::on_interrupt()`**. The driver wakes expired tasks, programs the
+   earliest absolute deadline and rechecks time after each compare write to
+   close an expired-during-programming race. An empty queue programs `u64::MAX`.
+   Never clear ECLIC pending for this level timer source. Runtime owns
+   mtvec/mtvt/mtvt2 and exception handling, not this crate.
+7. K1: `Mailbox::new(p.mailbox)` (no per-channel enable register in this view).
+   K3: `Mailbox::new(p.mailboxN, board_rcpu_communicate)`; true chooses local
+   user 0 / peer 1, false local 1 / peer 0, matching the vendor macro. K3's
+   `enable_receive(Channel)` enables RX only. Inherited K3 thresholds must allow
+   one token; no threshold writes are made. The approved PAC uses manual
+   +0x180+0x10*user despite the vendor accidental C ABI stride.
+8. Route mailbox IRQ to `mailbox.on_interrupt(|channel| irq_safe_signal(channel))`
+   under exclusive ownership (e.g. a runtime CS Mutex). RT24 external trap can
+   use `controller.on_external_interrupt(budget, |source| ...)`; returns false
+   to mask an unhandled reviewed source before completion. Callbacks must be
+   bounded, IRQ-safe, and not reenter the same driver/CS RefCell. Claim is read
+   exactly once and completed by a direct write. Unknown out-of-window source
+   claims are completed without guessed MMIO masks; investigate that condition.
+   Mailbox handler drains at most 32 tokens total per entry. Queue processing
+   occurs in thread context, never inside the callback. If `report.deferred`
+   is nonzero, affected RX sources are masked: repeatedly call
+   `service_deferred(channel, callback)` in thread context until it returns true
+   (bounded 32 pops/call) and rearms that source. Don't ignore deferred work.
+9. Publish/clean shared memory before `try_notify(channel)`. HAL fences order
+   MMIO, **not cache maintenance**. K1 returns Busy until a real ACK is serviced;
+   it clears stale ACK pending before a new owned send, delivers RX callback,
+   clears RX and then sends bit+4 ACK. Board/transport must quiesce old transactions
+   when taking ownership; delayed pre-handoff ACKs have no generation tag. K3
+   returns Busy on full FIFO and otherwise sends vendor `'c'`. It never claims
+   FIFO space means peer request completion. Notifications are coalescible
+   "inspect shared queue" hints, not payload transport.
+10. Put `executor::Executor::take()` in static storage (e.g. StaticCell), and call
+    `run(|spawner| ...)` with local IRQs enabled. Only its owning hart/thread may
+    poll. Pender marks pending work and never polls recursively. The idle loop
+    checks/consumes pending work and WFI **inside** the runtime's local interrupt
+    mask; RISC-V WFI must resume for locally enabled pending IRQs even with MIE
+    masked, then restoring MIE services them. No other-hart producers/SMP; a
+    cross-hart wake needs an IPI and is unsupported. WFI is not system suspend.
+
+The runtime/IPC layer still owns the K3 loader-ready write, resource table,
+Linux RPMI/RPMsg negotiation and shared-memory coherency. This HAL never signals
+management success, modifies Linux clock gates, invents rates, or substitutes
+success for unsupported PM operations.
+
+## Vendor comparison / access semantics
+
+Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
+`/tmp/spacemit-research/esos-full`; loader references `k3-rproc.c`, `spl-k3.c`,
+`k1x-rproc.c` and sibling `plan.html` establish separate image/core contracts.
+
+* `bsp/spacemit/drivers/uart/pxa_uart.c`: 32-bit spaced aliases, DLAB divisor
+  access and low/high 8-bit writes; `pxa_uart.h` defines UART_IER_UUE=0x40,
+  which is retained for polling after explicit configuration. C changes clock
+  rate, whereas this HAL only uses a confirmed inherited rate. LSR/RBR/IIR reads can clear status/pop data;
+  no debug read or generic RMW on destructive registers. FCR is not modified by
+  inherited initialization. Bound diagnostic attempts instead of silent drops.
+* `mailbox/k1x-mailbox.c` / `k1x_mailbox.h`: four RX bits and ACK at +4,
+  status zero-write before read, ACK first then RX callback/clear/ACK.
+  W1C ICR and W1S ISRW are direct masks, never read/replayed.
+* `mailbox/k3-mailbox.c` / `k3_mailbox.h`: four FIFOs, user-specific masks,
+  constant `'c'` kick and coalesced callback. C's unbounded drain and RMW of
+  clear/set commands are intentionally not reproduced. FIFO reads pop; status
+  clear and enable set/clear are direct writes. No blocking/not-full completion
+  masquerading as a request ACK. Manual threshold stride +0x10 conflicts with
+  C's accidental struct/unsigned-long RV64 ABI (+0x20): nonblocking path avoids
+  all threshold accesses, as vendor nonblocking TX does.
+* `libcpu/risc-v/spacemit/rt24/{clint.h,riscv-plic.h}` and timer source:
+  **0x08000000 per-hart controller bank stride**, 24 MHz. The PAC already includes
+  the selected bank (core1 timer base 0xec000000 / PLIC 0xe8000000), not generic
+  CLINT/PLIC context strides. Native RV64 timer transactions. PLIC pending is
+  never written: C's clear helper omits hart banking and is not trusted.
+* N308 `riscv-system-init.c`, `spacemit_sdk_soc.h:198`, NMSIS
+  `core_feature_{timer,eclic}.h` / `riscv_encoding.h`: CSR-discovered ECLIC/timer,
+  native **32768*4 = 131072 Hz**, not RT24's 24 MHz; ECLIC information-driven
+  levels and non-vector IRQ7. RV32 reads high/low/high with full retry on rollover;
+  compare writes low=max, high, low, matching NMSIS. No guessed AP global map.
+  Timer auto-clear/counter-stop inherited modes fail explicitly.
+
+## Validation and limits
+
+Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
+Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
+warnings denied for all four selections, three release cross-builds, and eight
+negative feature/architecture gates. Tests total 12/16/15/15 for no-chip/K1/K3-0/
+K3-1. No device MMIO is executed in host tests; UART tests use aligned ordinary
+storage and are not a DLAB/FIFO hardware model. Reviewed
+code uses typed generated PAC methods exclusively; no raw volatile accesses,
+register layout copies, tock-registers blocks, or placeholder broad GPIO/I2C APIs.
+Builds here are HAL **libraries**, not linked/booted firmware. No silicon, UART
+output, timer frequency, IRQ numbering, FIFO reassertion, WFI behavior, coherency,
+Linux traffic, reset/reload, suspend or management replacement is validated.
+The runtime must handle those integration/hardware gates before any bring-up claim.

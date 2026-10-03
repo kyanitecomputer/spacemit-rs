@@ -1,0 +1,42 @@
+{
+  "status": "UNRESOLVED - NOT DEPLOYABLE",
+  "image": "k3-core1-mixed-vendor-core0",
+  "esos_pin": "e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b",
+  "candidate_facts_only": {
+    "firmware_entry": "0x100800000",
+    "resource_remote": "0x100cfc000",
+    "rpmi_core0_remote": "0x100e00000",
+    "rpmi_total_bytes": 16384,
+    "rpmi_slot_bytes": 256,
+    "rpmi_queue_bytes": 4096,
+    "mailbox3_remote": "0xcac90c00",
+    "mailbox3_irq": 68,
+    "timer_hz": 24000000,
+    "citations": [
+      "esos_rt24.its: rcpu1-fw load/entry",
+      "bsp/spacemit/platform/rt24/os1_rcpu/gcc.ld: RESOURCE_TABLE",
+      "bsp/spacemit/platform/rt24/os0_rcpu/deb1/dts/k3_rt240_deb1.dts: rpmi",
+      "bsp/spacemit/platform/rt24/k3.dtsi: mailbox3",
+      "libcpu/risc-v/spacemit/rt24/spacemit_sdk_soc.h: SOC_TIMER_FREQ"
+    ]
+  },
+  "board_revision": null,
+  "dtb_path": null,
+  "dtb_sha256": null,
+  "vendor_core0_path": null,
+  "vendor_core0_sha256": null,
+  "vendor_fit_recipe_path": null,
+  "vendor_fit_recipe_sha256": null,
+  "host_config_path": null,
+  "host_config_sha256": null,
+  "linux_revision": null,
+  "opensbi_revision": null,
+  "uboot_revision": null,
+  "uart_input_hz": null,
+  "ownership_irq_threshold_review": null,
+  "pm_paths_disabled_review": null,
+  "noncacheable_mapping_proof": null,
+  "rpmi_core1_disabled_review": null,
+  "resource_and_rings_and_buffers_three_views": null,
+  "dtb_placement_review": null
+}

@@ -2,3 +2,5 @@
 /out/
 /.local/
 /vendor/
+/.pi/subagents/
+**/__pycache__/

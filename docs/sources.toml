@@ -1,4 +1,4 @@
-# Research snapshot, not a dependency lockfile.
+# Source provenance and integration inputs, not a dependency lockfile. Tested crate dependencies are locked in Cargo.lock.
 # No vendor source code is vendored into this repository.
 review_date = "2026-10-03"
 
@@ -63,14 +63,14 @@ name = "Kyanite chiptool fork"
 url = "https://github.com/kyanitecomputer/chiptool"
 ref = "main"
 revision = "4e232f0ac28f18f0901ae930dabf2b5b62e1a05f"
-notes = "Built with cargo build --locked from the pinned source archive. Reviewed IR and Rust register/device generation. Validated and generated a two-register UART pilot; repeated output identical, host no_std compile passed. Reset/per-field access/side-effect metadata are not directly modeled by the reviewed IR; RISC-V runtime output is PLIC-oriented. No RV32/RV64 target compile performed."
+notes = "Built with cargo build --locked from the pinned source archive. Reviewed IR and Rust register/device generation. Validated and generated a two-register UART pilot; repeated output identical, host no_std compile passed. Reset/per-field access/side-effect metadata are not directly modeled by the reviewed IR; RISC-V runtime output is PLIC-oriented. That initial pilot did not cross-compile; the integrated generated PAC now passes both hard-float targets through spacemit-data/scripts/check.sh."
 
 [[source]]
 name = "Embassy"
 url = "https://github.com/embassy-rs/embassy"
 ref = "main"
 revision = "ae258ddd1b2a45715aef5ac12a70434b94e96139"
-notes = "Reviewed executor Cargo features: platform-riscv32, platform-riscv64, executor-thread. This is a research baseline, not a tested dependency selection."
+notes = "Reviewed executor Cargo features: platform-riscv32, platform-riscv64, executor-thread. This is the original research baseline, not the integration dependency. The tested released embassy-executor 0.10.0, embassy-time 0.5.1, embassy-time-driver 0.2.2 and embassy-time-queue-utils 0.3.2 are retained with transitive checksums in Cargo.lock."
 
 # PDFs downloaded for local research only. CDN URLs are mutable, so pin bytes.
 [[document]]
@@ -137,3 +137,50 @@ parsed_field_rows = 187
 rejected_field_rows = 3
 rejected_lines = [251, 281, 292]
 notes = "Rejected missing/non-ASCII closing delimiters. Manual describes 16 NS / 8 secure channels, while ESOS k3_mailbox.h exposes four; identify the actual RCPU instance/view before choosing array lengths."
+
+# Public host snapshots establish source contracts, not matched deployed versions.
+[[source]]
+name = "SpacemiT OpenSBI K3 host observation"
+url = "https://github.com/spacemit-com/opensbi"
+ref = "k3-br-v1.0.y"
+revision = "742a8aec8662cb60c3ea49bec6dbbadd77ea833d"
+notes = "RPMI shmem normal token-only ACK correlation; NO_RX_TOKEN adds group/service/type matching as an alternative. Cache hooks, 20ms default timeout and HSM discovery/start consumers observed. Expired-token handling/reuse is a host responsibility; no deployed Linux/OpenSBI/DT match established."
+
+[[source]]
+name = "SpacemiT Linux K3 host observation"
+url = "https://github.com/spacemit-com/linux-6.6"
+ref = "master"
+revision = "cee9395acd8043be0644b25c34bfa86623f2b935"
+notes = "Public K3 DT/clock-consumer observation only; not a proven matched RPMI deployment. API tree truncation did not establish absence of other consumers."
+
+# Supplied loader files are byte-pinned independently of repository references.
+# These inputs were not imported and are not certified deployed board sources.
+[[integration_input]]
+name = "k1x-rproc.c"
+research_path = "k1x-rproc.c"
+sha256 = "cff209bdda2671d9cc45bb1dbf8aa72ed8371d24ba280267d2203bdab814afd5"
+size_bytes = 24634
+
+[[integration_input]]
+name = "k3-rproc.c"
+research_path = "k3-rproc.c"
+sha256 = "434ffa7f0d2ded2681962d64d052bbd9f76551db7bf225bafdbb050c535eeb22"
+size_bytes = 6386
+
+[[integration_input]]
+name = "spl-k3.c"
+research_path = "spl-k3.c"
+sha256 = "1486c6282d53da3c16291dcd5a13d988e13d55cfd8120a07413b0f325834236f"
+size_bytes = 22800
+
+[[integration_input]]
+name = "Unmodified librpmi Base fixture provenance"
+research_path = "esos-full/components/librpmi"
+source_hash_manifest = "tools/c-oracle/sources.json"
+notes = "Rebuilt from pinned external C Base/context/sysmsi/shmem/transport and upstream test_common/test_log, with original supplied host-only RT shims and fixtures.c. Seven exact Base ACKs are checked; no physical cache or non-Base executed-C parity claimed."
+
+[[integration_input]]
+name = "Generated PAC provenance"
+research_path = "../spacemit-data"
+source_hash_manifest = "../spacemit-data/provenance/sources.json"
+notes = "Reviewed UART/timer/controller/mailbox/boot subset; deterministic generation and RV32/RV64 software checks. Generator lock retained, generated PAC never hand-edited; no hardware mapping/cache certification."

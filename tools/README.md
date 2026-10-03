@@ -1,0 +1,73 @@
+# Software validation and packaging
+
+No hardware, Linux boot, PM completion or cache emulation is claimed.
+Run from the workspace root with the generated sibling `spacemit-data` and
+pinned ESOS/source cache available:
+
+```sh
+bash tools/check.sh /tmp/spacemit-research
+```
+
+Individual gates:
+
+```sh
+cargo test --locked --workspace
+cargo clippy --locked -p spacemit-firmware --lib --tests -- -D warnings
+bash embassy-spacemit/check.sh
+bash spacemit-rt/tests/smoke.sh
+python3 tools/check-c-oracle.py /tmp/spacemit-research/esos-full
+python3 spacemit-ipc/tests/generate_fixtures.py /tmp/spacemit-research/esos-full
+bash tools/build-firmware.sh
+nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
+# Expected FAILURE: missing board/cache/DA/host/PM inputs; no physical adapter.
+python3 tools/preflight.py docs/physical-contract.template.json
+```
+
+`build-firmware.sh` links all three real integrations in debug/release and runs
+warnings-denied target Clippy. Uses a synthetic K1 cold entry0x30800004, the
+vendor K3 entries and a64KiB integration main-stack budget. `validate-elf.py`
+checks ELF class/ISA/float ABI, executable cold entry, LOAD bounds and overlap,
+separate aligned N308 vectors, actual hooks, C-exact resource bytes/writable
+alignment, and the shipped absent board contract. Reports and copies are in
+`target/integration/`; `.resource_table` is256 bytes, not an empty link probe.
+
+`check-c-oracle.py` hashes the pinned librpmi headers/sources, rebuilds and executes
+**unmodified** C Base/context/shmem transport with original host-only RT shims and
+upstream test_common/test_log environment functions. Both test_base scenarios and
+all seven fixtures must pass. Because upstream test_base can return zero after
+failed/skipped assertions, the checker requires exactly the seven named
+`Succeeded!` lines and rejects other diagnostics, including allocation failures.
+Classifier regressions cover those exit-zero failures, missing/duplicate results
+and skip/initialization diagnostics. No prebuilt `/tmp` executable is used. Sources are
+compiled externally, not copied here. `c-oracle/fixtures.c` and RT shims are the
+original supplied host harness; a coherent pthread/host fence is not physical
+RT24 cache behavior. Non-Base RPMI tests are source-derived, not executed-C
+service differentials. IPC fixtures compile actual pinned C layouts/initializers.
+
+`test_tools.py` independently checks six integrated ELFs, corrupted-entry/table
+rejection, missing physical inputs and production-packaging refusal. Explicit
+structural FIT generation is reproduced twice byte-identically with
+`SOURCE_DATE_EPOCH=0`, validates both payloads/hashes64-bit load/entry and SPL's
+`rcpu0-fw`/`rcpu1-fw` dispatch names with a bounded FDT reader. Files are named
+`structural-test-*.itb`, carry NON-DEPLOYABLE descriptions, omit unresolved board
+DTBs and use synthetic native experimental core0 **only for software tests**.
+
+```sh
+nix-shell -p ubootTools dtc --run 'python3 tools/package-fit.py \
+  --software-fixture --core0 target/integration/k3-0-experimental-release.elf \
+  --core1 target/integration/k3-1-release.elf \
+  --output target/integration/structural-only.itb'
+```
+
+Without `--software-fixture`, packaging always refuses. There is no deployment
+packager or board-contract injector until real vendor core0, matched vendor
+FIT/DTBs, reviewed physical mappings/cache hooks and host config are supplied.
+Do not rename these fixtures into a deployment image. Future mixed packaging
+must preserve the matched vendor core0 and board recipe; never treat native
+Base-only core0 as management-ready. See
+[physical-contract.md](../docs/physical-contract.md) for exact blockers.
+
+Rust/toolchain and crate locks are retained; Nix shell tools use the locally
+available nixpkgs, so external tool version/host environment are not globally
+pinned. FIT byte reproducibility is established within the tested tool environment,
+not promised across arbitrary mkimage/dtc versions.

@@ -1,74 +1,84 @@
 # spacemit-rs
 
-Planned async Rust HAL and Embassy support for SpacemiT's auxiliary
-real-time cores, following Kyanite's register data / generated PAC / HAL /
-application split.
+Allocator-free, `no_std`, Rust 2024 auxiliary-core runtime, Embassy HAL,
+RPMsg/RPMI libraries and linked firmware for SpacemiT K1 N308 and K3 RT24.
+Uses the sibling generated [spacemit-pac](../spacemit-data/README.md), never
+handwritten MMIO register blocks.
 
-**Status: planning only. No HAL, firmware, or hardware support is implemented.**
+**Implemented and software-verified, not hardware-validated. The customer's
+physical Linux end-to-end goal remains blocked. All shipped images contain an
+absent board contract and halt before peripheral MMIO, queue initialization or
+readiness. Do not deploy the software FIT fixtures.**
 
-## Targets
+## Delivered
 
-| SoC | Auxiliary core | Planned Rust target |
-| --- | --- | --- |
-| K1 | Nuclei N308, RV32IMAFC | `riscv32imafc-unknown-none-elf` |
-| K3 | RT24 core 0 and core 1, RV64GC | `riscv64gc-unknown-none-elf` |
+| Component | Implemented scope |
+| --- | --- |
+| [Runtime](spacemit-rt/README.md) | Separate N308/RT24 startup, traps and hard-float context; independent hart1 image; cold-entry/linker checks |
+| [HAL](embassy-spacemit/README.md) | Generated PAC UART polling, controllers, native Embassy timer/executor, bounded mailbox callbacks/deferred rearming |
+| [IPC](spacemit-ipc/README.md) | Checked Linux-compatible legacy split rings, C-exact writable resource table, RPMsg NS/receive/reply |
+| [RPMI](spacemit-rpmi/README.md) | Bounded volatile queues and native service wire behavior; physical services default unsupported |
+| [Firmware](firmware/README.md) | Actual linked K1, K3 core1 and experimental core0; shared service-loop host simulator, real IRQ/mailbox callbacks and local critical sections |
+| [Tools](tools/README.md) | ELF entry/segments/resource gates, reproducible unmodified-C Base oracle, non-deployable FIT structural tests, fail-closed input preflight |
 
-These are not ports for the X60/X100 application CPUs or A100 AI cores.
-Target choices follow the vendor build flags and still require bring-up
-validation.
+The deployment direction is **vendor K3 core0 plus Rust core1**, not management
+replacement. Native core0 is experimental, Base-only and **never writes
+management-ready**. HSM, clock, voltage and power operations remain fail-closed.
+K1's `rcpu-pwr-management-service`, suspend/resume and hibernation are unsupported;
+no PM endpoint, success string or resource-table PM flag is fabricated. A reviewed
+host configuration must disable/avoid those paths, not merely omit the endpoint.
+GPIO/I2C/SPI/PWM/watchdog/clock-reset/pinmux drivers are not delivered.
 
-## Plan
+## Reproduce without hardware
 
-Open [plan.html](plan.html) for the implementation plan, source-level findings,
-reference links, milestones, acceptance criteria, and unresolved hardware
-contracts. Pinned research inputs are recorded in
-[docs/sources.toml](docs/sources.toml).
+Use Rust **1.98.1**, pinned in `rust-toolchain.toml`, and retain `Cargo.lock`.
+The original 1.85 workspace claim was removed after HAL dependency compilation
+failed on that version. Both hard-float targets are installed by the toolchain.
+Source check inputs are external, not bundled vendor firmware:
 
-Recommended first milestone: K3 core 1 UART and Embassy timer bring-up,
-retaining vendor ESOS on core 0. Preserve the SPL readiness handshake on
-**both** cores. K1 needs a separate Nuclei ECLIC runtime backend.
-
-## Register data and automation
-
-The proposed architecture is:
-
-```text
-spacemit-data → generated spacemit-pac → embassy-spacemit → mcu-runtime
+```sh
+bash tools/check.sh /tmp/spacemit-research
+# If mkimage/dtc are absent:
+nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 ```
 
-A separate `spacemit-data` repository, not created yet, will own reviewed
-chiptool YAML, per-core chip descriptions, provenance, corrections and PAC
-generation using Kyanite's chiptool fork. This repository will own the
-handwritten runtime/HAL, board-specific smoke firmware and packaging tools.
-Do not duplicate generated register definitions with handwritten MMIO blocks.
+See `tools/README.md` for individual commands. The matrix links debug and release
+K1 RV32 and both K3 RV64 images, validates ELF entries, float ABI, all LOAD bounds,
+C-exact 256-byte writable/aligned resource tables and absent physical contracts.
+Artifacts: `target/integration/*.elf`, `*.readelf.txt`, `structural-test-*.itb`.
+K1 entry `0x30800004` is a synthetic cold-link fixture, **not a selected board DT**.
 
-Official [K1](https://cdn-resource.spacemit.com/file/chip/K1/K1_datasheet_en.pdf)
-and [K3](https://cdn-resource.spacemit.com/file/chip/K3/k3_datasheet_en.pdf)
-datasheets are available, along with register-level
-[K1](https://cdn-resource.spacemit.com/file/chip/K1/K1_User_Manual_en.pdf) and
-[K3](https://cdn-resource.spacemit.com/file/chip/K3/k3_um_en.pdf) user manuals.
-Their official Markdown register tables are a better import source than PDF
-extraction. The plan records pinned chapters, versions and document hashes.
+The host simulator executes production Echo/volatile adapters with K1/K3 name
+service, request/reply, backpressure and PM rejection; RPMI mapped queues compare
+all seven exact C Base responses. Runtime QEMU checks generic RV64 data/BSS and
+GPR/FPR/fcsr/trap return for harts0/1, not SpacemiT devices or N308 vendor CSRs.
+These tests do not establish on-board Linux traffic or cache visibility.
 
-A temporary feasibility probe recovered 89 field tables and 548 field rows
-from four chapters, rejecting three malformed mailbox rows. Two K3 UART
-registers were converted to chiptool IR, validated, generated twice with
-identical output, and host-compiled as a `no_std` Rust block. This is not a
-complete importer, target build or hardware validation. Conflicting address
-views, aliases, W1C/read-clear semantics and document redistribution rights
-still need review before publishing register data.
+## Physical inputs still required
 
-No Cargo manifests or register definitions are checked in here yet. Start
-narrow register-data/generator work in parallel with board, loader, memory
-and interrupt-contract validation. Production applications consume the HAL
-from `mcu-runtime`; an Embassy demo is not an ESOS management replacement.
+Start with [docs/physical-contract.md](docs/physical-contract.md) and its
+[template](docs/physical-contract.template.json). Source-derived K3 deb1 candidate
+addresses are recorded separately from unresolved AP/remote/DA aliases, DTB
+placement, cache attributes, inherited clocks, ownership, IRQ routing and exact
+Linux/OpenSBI/U-Boot/PM configuration. Vendor RT24 fence-only cache stubs are **not**
+a noncacheable/coherency proof. CPU fences alone cannot clean caches.
+
+No matched vendor core0 ELF, deployable vendor FIT/DTB set or verified board
+adapter was supplied. Production packaging therefore refuses; synthetic core0
+is allowed only in explicitly marked structural tests. Physical boot, management,
+reset/reload recovery and complete ESOS replacement are not claimed.
+
+## Sources and plan
+
+ESOS pin: `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`. Supplied `k1x-rproc.c`,
+`k3-rproc.c`, `spl-k3.c` and pinned research inputs are in
+[docs/sources.toml](docs/sources.toml). [plan.html](plan.html) retains source
+findings and future hardware milestones, with the implementation status updated.
+The separate data generator pins chiptool
+`4e232f0ac28f18f0901ae930dabf2b5b62e1a05f` and retains its validated lock.
 
 ## License
 
-Original work is dual-licensed under Apache-2.0 OR MIT. Any future imported
-vendor code retains its original license and attribution. See
-[LICENSE](LICENSE), [LICENSE-APACHE](LICENSE-APACHE), and
-[LICENSE-MIT](LICENSE-MIT).
-
-See Kyanite's org-wide [contributing guide](https://github.com/kyanitecomputer/.github/blob/main/CONTRIBUTING.md)
-and [security policy](https://github.com/kyanitecomputer/.github/blob/main/SECURITY.md).
+Original work: Apache-2.0 OR MIT. See [LICENSE](LICENSE), [LICENSE-APACHE](LICENSE-APACHE)
+and [LICENSE-MIT](LICENSE-MIT). C oracle tools use original host-only harness/shims;
+vendor C is verified and compiled externally, not redistributed here.
