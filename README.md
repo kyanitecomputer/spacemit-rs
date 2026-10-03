@@ -1,7 +1,7 @@
 # spacemit-rs
 
 Planned async Rust HAL and Embassy support for SpacemiT's auxiliary
-real-time cores, following the Kyanite `aspeed-rs` library / `mcu-runtime`
+real-time cores, following Kyanite's register data / generated PAC / HAL /
 application split.
 
 **Status: planning only. No HAL, firmware, or hardware support is implemented.**
@@ -28,15 +28,40 @@ Recommended first milestone: K3 core 1 UART and Embassy timer bring-up,
 retaining vendor ESOS on core 0. Preserve the SPL readiness handshake on
 **both** cores. K1 needs a separate Nuclei ECLIC runtime backend.
 
-The proposed implementation keeps `embassy-spacemit` as a library and
-places board-specific smoke firmware and packaging tools in this repository.
-Production management applications should consume the HAL from
-`mcu-runtime`. Do not treat an Embassy demo as an ESOS power-management
-replacement.
+## Register data and automation
 
-No Cargo manifests or guessed register definitions are checked in yet.
-The first implementation milestone establishes the board, loader, memory,
-and interrupt contracts before creating those crates.
+The proposed architecture is:
+
+```text
+spacemit-data → generated spacemit-pac → embassy-spacemit → mcu-runtime
+```
+
+A separate `spacemit-data` repository, not created yet, will own reviewed
+chiptool YAML, per-core chip descriptions, provenance, corrections and PAC
+generation using Kyanite's chiptool fork. This repository will own the
+handwritten runtime/HAL, board-specific smoke firmware and packaging tools.
+Do not duplicate generated register definitions with handwritten MMIO blocks.
+
+Official [K1](https://cdn-resource.spacemit.com/file/chip/K1/K1_datasheet_en.pdf)
+and [K3](https://cdn-resource.spacemit.com/file/chip/K3/k3_datasheet_en.pdf)
+datasheets are available, along with register-level
+[K1](https://cdn-resource.spacemit.com/file/chip/K1/K1_User_Manual_en.pdf) and
+[K3](https://cdn-resource.spacemit.com/file/chip/K3/k3_um_en.pdf) user manuals.
+Their official Markdown register tables are a better import source than PDF
+extraction. The plan records pinned chapters, versions and document hashes.
+
+A temporary feasibility probe recovered 89 field tables and 548 field rows
+from four chapters, rejecting three malformed mailbox rows. Two K3 UART
+registers were converted to chiptool IR, validated, generated twice with
+identical output, and host-compiled as a `no_std` Rust block. This is not a
+complete importer, target build or hardware validation. Conflicting address
+views, aliases, W1C/read-clear semantics and document redistribution rights
+still need review before publishing register data.
+
+No Cargo manifests or register definitions are checked in here yet. Start
+narrow register-data/generator work in parallel with board, loader, memory
+and interrupt-contract validation. Production applications consume the HAL
+from `mcu-runtime`; an Embassy demo is not an ESOS management replacement.
 
 ## License
 

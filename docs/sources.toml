@@ -31,11 +31,11 @@ revision = "31c449aeaad8c7759bc983ca0e26946e5b6746dc"
 notes = "Inspected drivers/remoteproc/spacemit/k1x-rproc.c for ELF loading, DT entry point, DDR remapping and RPMsg power-management dependency."
 
 [[source]]
-name = "SpacemiT datasheets"
+name = "SpacemiT documentation"
 url = "https://github.com/spacemit-com/docs-chip"
 ref = "main"
 revision = "99fc06777f48f8b2c2f901c2af8056b603645b6c"
-notes = "Reviewed K1 RCPU and K3 RT24 portions. Not a full register TRM audit."
+notes = "Official datasheets and register-level user manuals in Markdown, with PDF links. K1 datasheet V7.1 / manual V6.3; K3 datasheet V1.9 / manual V1.13. Downloaded 61 English Markdown documents; probed K1 RCPU and K3 UART, timer/watchdog and mailbox field tables. No SVD/XML or root license found in the reviewed tree. Public PDF notices reserve rights; redistribution terms require clarification. Not a full TRM audit."
 
 [[source]]
 name = "Kyanite ASPEED Rust HAL"
@@ -52,8 +52,88 @@ revision = "7be6318f715c800b0666d864f8752fcfabad46f3"
 notes = "Public reference revision recorded; local README reviewed for HAL/application separation. Its title still uses the old aspeed-mcu-runtime name."
 
 [[source]]
+name = "Kyanite ASPEED register data"
+url = "https://github.com/kyanitecomputer/aspeed-data"
+ref = "main"
+revision = "f881d5e09efa02a9f39a667e878cc9415dbbd7e1"
+notes = "Reference for versioned chiptool YAML, per-core chip descriptions, namespace/merge/ExpandExtends/Sort/render pipeline and generated PAC consumers. Local schema/generator also inspected; local files may differ from the public pin."
+
+[[source]]
+name = "Kyanite chiptool fork"
+url = "https://github.com/kyanitecomputer/chiptool"
+ref = "main"
+revision = "4e232f0ac28f18f0901ae930dabf2b5b62e1a05f"
+notes = "Built with cargo build --locked from the pinned source archive. Reviewed IR and Rust register/device generation. Validated and generated a two-register UART pilot; repeated output identical, host no_std compile passed. Reset/per-field access/side-effect metadata are not directly modeled by the reviewed IR; RISC-V runtime output is PLIC-oriented. No RV32/RV64 target compile performed."
+
+[[source]]
 name = "Embassy"
 url = "https://github.com/embassy-rs/embassy"
 ref = "main"
 revision = "ae258ddd1b2a45715aef5ac12a70434b94e96139"
 notes = "Reviewed executor Cargo features: platform-riscv32, platform-riscv64, executor-thread. This is a research baseline, not a tested dependency selection."
+
+# PDFs downloaded for local research only. CDN URLs are mutable, so pin bytes.
+[[document]]
+name = "K1 English datasheet"
+url = "https://cdn-resource.spacemit.com/file/chip/K1/K1_datasheet_en.pdf"
+version = "V7.1"
+version_date = "2026-08-31"
+retrieved = "2026-10-03"
+sha256 = "d645fc754c4c39077bfcea165e32bf50288e8fb9f846ed055e7e7a27871494be"
+size_bytes = 6370940
+pages = 158
+
+[[document]]
+name = "K3 English datasheet"
+url = "https://cdn-resource.spacemit.com/file/chip/K3/k3_datasheet_en.pdf"
+version = "V1.9"
+version_date = "2026-09-24"
+retrieved = "2026-10-03"
+sha256 = "4012e1a2be55bfc166e8eef1352dc9fcd4a08d866b2b2bb89d5967ae5ec0ec7a"
+size_bytes = 4298850
+pages = 151
+
+[[document]]
+name = "K1 English user manual"
+url = "https://cdn-resource.spacemit.com/file/chip/K1/K1_User_Manual_en.pdf"
+notes = "Official link from the pinned Markdown index; HTTP HEAD 200 verified. PDF content not extracted in this probe; manual version V6.3 comes from pinned Markdown."
+
+[[document]]
+name = "K3 English user manual"
+url = "https://cdn-resource.spacemit.com/file/chip/K3/k3_um_en.pdf"
+notes = "Official link from the pinned Markdown index; HTTP HEAD 200 verified. PDF content not extracted in this probe; manual version V1.13 comes from pinned Markdown."
+
+# Mechanical counts from a temporary conservative line-based reader, not verified
+# register coverage. Field rows include reserved fields; rejected rows stay errors.
+# Inputs are under the pinned SpacemiT documentation repository above.
+[[extraction_probe]]
+path = "en/key_stone/k1/k1_docs/k1_usermanual/14.RCPU_Subsystem.md"
+sha256 = "56ce8255ba6de097f4d1a5610b3f0f5a4075b8ce99ee455041dd447e40e35782"
+field_tables = 38
+parsed_field_rows = 206
+rejected_field_rows = 0
+
+[[extraction_probe]]
+path = "en/key_stone/k3/k3_docs/k3_usermanual/14_connectivity/uart.md"
+sha256 = "bfb399decf93044caf40c2659537327b3f009142a8ec71b8ea28ca5ee46d392f"
+field_tables = 19
+parsed_field_rows = 103
+rejected_field_rows = 0
+notes = "Divisor Latch High Byte table leaves bits 9:8 unspecified. Pilot used only LSR at +0x14 and SCRATCHPAD at +0x1c: two unaliased 32-bit registers, nine nonreserved fields."
+
+[[extraction_probe]]
+path = "en/key_stone/k3/k3_docs/k3_usermanual/16_peripherals/timer_watchdog.md"
+sha256 = "01151998cf02e18e52a08a835758a0dca1238c727cdf012c6414b3b11ecdfa25"
+field_tables = 19
+parsed_field_rows = 52
+rejected_field_rows = 0
+notes = "APB/PMU/secure timers, not proof of RT24 machine-timer coverage; array offset ranges retained as candidate expressions."
+
+[[extraction_probe]]
+path = "en/key_stone/k3/k3_docs/k3_usermanual/16_peripherals/mailbox.md"
+sha256 = "a272d3fe5ca2339672988949938698e675e4e50499d370bce2105344436d8d59"
+field_tables = 13
+parsed_field_rows = 187
+rejected_field_rows = 3
+rejected_lines = [251, 281, 292]
+notes = "Rejected missing/non-ASCII closing delimiters. Manual describes 16 NS / 8 secure channels, while ESOS k3_mailbox.h exposes four; identify the actual RCPU instance/view before choosing array lengths."
