@@ -106,6 +106,31 @@ Linux RPMI/RPMsg negotiation and shared-memory coherency. This HAL never signals
 management success, modifies Linux clock gates, invents rates, or substitutes
 success for unsupported PM operations.
 
+## Owned GPIO and K1 pinmux
+
+`gpio::Gpio::new` reserves the generated sparse AP GPIO controller through an
+unsafe, explicit board mapping/ownership boundary. It never treats an AP address
+as an automatic RCPU translation. K3 `new_rcpu` separately supports the two
+R-GPIO banks and validates the 36 implemented pins. `input`/`output` return
+exclusive borrowed embedded-hal 1.0 pins; output state is retained in software,
+not inferred from observed input voltage. No duplicate or cross-hart handles.
+Output setup follows vendor direction-then-value order and is **not** advertised
+as glitch-free. Set/clear commands are direct native masks covering all 32 bits.
+
+`set_edges` preserves unrelated RCPU mask bits, clears only the selected stale
+edge and leaves interrupt-controller routing to the board. `take_pending` is a
+bounded snapshot/acknowledgement, not an unbounded ISR drain. Sources are ESOS
+`drivers/gpio/spacemit-gpio.c`, K1 chapter16 and K3 peripherals/GPIO; no raw MMIO
+layouts are copied.
+
+K1 `pinmux::PinmuxPin` reserves one generated named MFPR accessor, including
+sparse GPIO127/PMIC words. It validates raw alternate-function, split drive and
+Schmitt encodings, preserves reserved and unrequested wake fields, and requires
+board-established wake applicability. No uniform reset, milliamp value or pin
+function assignment is invented. K3 does not inherit the K1 MFPR encoding;
+its board pinctrl programming still requires a separately reviewed typed layout.
+Source: K1 pinout chapter3 MFPR fields.
+
 ## Vendor comparison / access semantics
 
 Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
@@ -145,11 +170,12 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/16/15/15 for no-chip/K1/K3-0/
-K3-1. No device MMIO is executed in host tests; UART tests use aligned ordinary
+negative feature/architecture gates. Tests total 12/21/19/19 for no-chip/K1/K3-0/
+K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
+preservation, R-GPIO bounds and MFPR encoding/applicability. No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
 code uses typed generated PAC methods exclusively; no raw volatile accesses,
-register layout copies, tock-registers blocks, or placeholder broad GPIO/I2C APIs.
+register layout copies, tock-registers blocks, or placeholder peripheral APIs.
 Builds here are HAL **libraries**, not linked/booted firmware. No silicon, UART
 output, timer frequency, IRQ numbering, FIFO reassertion, WFI behavior, coherency,
 Linux traffic, reset/reload, suspend or management replacement is validated.
