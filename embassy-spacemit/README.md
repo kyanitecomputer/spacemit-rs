@@ -106,7 +106,7 @@ Linux RPMI/RPMsg negotiation and shared-memory coherency. This HAL never signals
 management success, modifies Linux clock gates, invents rates, or substitutes
 success for unsupported PM operations.
 
-## Owned GPIO and K1 pinmux
+## Owned GPIO and family-specific pinmux
 
 `gpio::Gpio::new` reserves the generated sparse AP GPIO controller through an
 unsafe, explicit board mapping/ownership boundary. It never treats an AP address
@@ -128,8 +128,55 @@ sparse GPIO127/PMIC words. It validates raw alternate-function, split drive and
 Schmitt encodings, preserves reserved and unrequested wake fields, and requires
 board-established wake applicability. No uniform reset, milliamp value or pin
 function assignment is invented. K3 does not inherit the K1 MFPR encoding;
-its board pinctrl programming still requires a separately reviewed typed layout.
-Source: K1 pinout chapter3 MFPR fields.
+its selected `pinmux` module uses153 SDK-backed native32 words with the
+K3 mux/pull encoding. The official PDF independently confirms their sparse
+locations. QSPI words0x244/0x248 have neutral names because manual/SDK labels
+conflict. Schmitt[9:8] overlaps DRIVE[12:9]; there is no independent Schmitt
+setter. Writing raw drive requires separate unsafe board approval of those
+shared bits. Strong-pull/slew bits and unrequested wake fields are preserved.
+The SDK's0x250 DT aperture does not prove the last0x268 word reachable.
+Sources: K1 pinout chapter3 and pinned K3 `platform/rt24/k3-pinctrl.h`,
+`k3.dtsi`, native32 `pinctrl-single.c`, official K3 V1.13 pages68-70.
+
+## IRQ-backed async GPIO and UART
+
+`unsafe gpio.into_async(&mut gpio::IrqState)` returns separate `AsyncGpio`
+and `GpioIrq` handles, borrowing caller-owned storage exclusively. An input
+implements all five embedded-hal-async `digital::Wait` methods. Levels already
+matching return immediately; edge waits require a new event after the initial
+clear/arm sequence. Register waker, clear stale status, arm and recheck happen
+under the same local critical section as the ISR. The ISR latches completion,
+acknowledges/masks only the selected pin and wakes outside the state borrow;
+a pulse that returns to its previous level before the task runs is not lost.
+Cancellation disarms/acknowledges that pin and releases its waker. One input wait
+per exclusively owned controller is supported, not simultaneous per-pin tasks.
+
+`unsafe uart.into_async(&mut UartIrqState)` returns `AsyncUart` and `UartIrq`.
+It requires inherited IER=0x40/UUE and DLAB clear, rejecting other IRQ/DMA modes
+without changing clock, divisor, FIFO or pinmux. `embedded-io-async0.7` Read/Write
+return one byte per call: pending futures consume/send nothing and cancellation
+disables their IRQs. `read_exact`/`write_all` use the trait defaults and can have
+partial progress. The ISR **never reads LSR/RBR/IIR**; it masks RX/TX/line IRQs
+and wakes the task, preserving destructive error snapshots and FIFO bytes.
+Tasks enable then recheck readiness under the ISR lock; spurious wakes rearm.
+UART-enable bit6 is retained. No DMA, hidden FIFO reset or continuous IRQ drain.
+
+TEMT is not THRE. There is no proven TEMT-specific interrupt, so async `flush`
+uses50µs Embassy Timer sleeps between TEMT/error snapshots rather than spinning
+or creating a THRE interrupt storm. It needs a working Embassy time driver;
+that interval is not a fabricated baud timeout. Pending waits have no built-in
+wall-clock deadline. Callers can race them against a real timer and drop on
+expiry. GPIO waits and single-call UART reads/writes are cancellation-safe.
+
+These APIs do **not** install ISR globals or choose ECLIC/PLIC source numbers.
+The board must route each dedicated IRQ to its handle **on the same hart**,
+service it before controller completion and keep local critical sections valid.
+Handles are not Clone/Send/Sync; state cannot be bound twice while a pair is
+alive. Drop cancels outstanding local state; late IRQs cannot dereference a
+dropped driver's registers. Async tests exercise latched pulses, waker
+replacement, enable/recheck races, spurious IRQs, cancellation, line errors,
+backpressure and public traits against scripted models/RAM, not physical buses.
+I²C/SPI below remain explicitly polling, not async wrappers.
 
 ## Inherited-clock PWM and watchdog
 
@@ -229,10 +276,11 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/35/33/33 for no-chip/K1/K3-0/
+negative feature/architecture gates. Tests total 12/45/45/45 for no-chip/K1/K3-0/
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds MFPR encoding/applicability, checked PWM/watchdog arithmetic, serial command
-models, clock-word preservation and three compile-fail doctests. No device MMIO is executed in host tests; UART tests use aligned ordinary
+models, IRQ-backed async cancellation/wakeup/public-trait checks, K3 pinmux
+conflict boundaries, clock-word preservation and five compile-fail doctests. No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
 code uses typed generated PAC methods exclusively; no raw volatile accesses,
 register layout copies, tock-registers blocks, or placeholder peripheral APIs.

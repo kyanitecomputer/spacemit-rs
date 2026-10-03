@@ -135,7 +135,7 @@ impl Mailbox {
     }
 }
 
-fn mmio_fence() {
+pub(crate) fn mmio_fence() {
     #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
     unsafe {
         core::arch::asm!("fence iorw, iorw", options(nostack))

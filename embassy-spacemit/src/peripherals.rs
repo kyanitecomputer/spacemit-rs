@@ -3,6 +3,9 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use spacemit_pac as pac;
+#[path = "uart_async.rs"]
+mod asynchronous;
+pub use asynchronous::{AsyncUart, UartIrq, UartIrqState};
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
@@ -116,6 +119,7 @@ pub enum UartError {
     AliasedDivisor,
     Line(u32),
     InvalidBaud,
+    UnsupportedMode,
 }
 fn check_line_status(lsr: u32) -> Result<(), UartError> {
     let errors = lsr & 0x1e;

@@ -1,5 +1,5 @@
 //! K1 MFPR programming through a selected, generated sparse pin accessor.
-//! K3 has no reviewed MFPR layout in this PAC: do not reuse the K1 encoding.
+//! K3 uses a separately selected module and its own SDK encoding subset.
 use core::marker::PhantomData;
 use spacemit_pac::{
     common::{RW, Reg},

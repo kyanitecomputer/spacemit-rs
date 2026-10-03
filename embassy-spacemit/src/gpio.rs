@@ -58,6 +58,9 @@ macro_rules! reg {
         }
     }};
 }
+#[path = "gpio_async.rs"]
+mod asynchronous;
+pub use asynchronous::{AsyncGpio, AsyncInput, GpioIrq, IrqState};
 impl Gpio {
     /// Reserve all four sparse AP banks, without accessing them.
     ///
