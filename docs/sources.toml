@@ -7,7 +7,7 @@ name = "SpacemiT ESOS"
 url = "https://github.com/spacemit-com/esos"
 ref = "k3-br-v1.0.y"
 revision = "e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b"
-notes = "Contains both N308/K1 and RT24/K3 BSPs, startup, linkers, mailbox, OpenAMP, RPMI and PM code. Per-file licenses must be checked; librpmi is BSD-2-Clause."
+notes = "Contains N308/K1 and RT24/K3 BSPs, startup, linkers, mailbox, OpenAMP, RPMI and PM. Peripheral HAL also cross-checks drivers/gpio/spacemit-gpio.c, pwm/pwm-pxa.c, watchdog/spacemit_wdt.c, i2c/i2c-k1.{c,h}, spi/k1x_spi.{c,h}, plus the actual K1/K3 manual fields. Polling command/status models are source-derived, not executed-C differentials or silicon proof. Per-file licenses must be checked; librpmi is BSD-2-Clause."
 
 [[source]]
 name = "SpacemiT ESOS-lite"
@@ -164,6 +164,12 @@ url = "https://github.com/spacemit-com/linux-6.6"
 ref = "master"
 revision = "cee9395acd8043be0644b25c34bfa86623f2b935"
 notes = "Public K3 DT/clock-consumer observation, not a proven matched RPMI deployment. This revision also supplies actual K1 DTS, PLIC/CLINT and pinctrl facts used by the full PAC; per-file hashes and chip evidence remain distinct from the 31c449 K1 IO/media observation. Earlier API tree truncation did not establish absence of other consumers."
+
+[[integration_input]]
+name = "SpacemiT mcu-runtime applications"
+research_path = "../mcu-runtime/app-coprocessor/spacemit"
+revision = "293e302e"
+notes = "Standalone edition-2024 package with its own Cargo.lock; compiles the canonical spacemit-rs firmware main.rs via a Cargo binary path rather than copying it. Two host tests, strict Clippy and six debug/release independent-image ELF/resource/absent-contract checks pass. ASPEED application sources and locks unchanged. No board sensor/fan service, physical contract or hardware management readiness is invented. Native core0 remains experimental Base-only."
 
 # Supplied loader files are byte-pinned independently of repository references.
 # These inputs were not imported and are not certified deployed board sources.

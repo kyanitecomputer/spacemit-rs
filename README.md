@@ -16,10 +16,11 @@ readiness. Do not deploy the software FIT fixtures.**
 | --- | --- |
 | [PAC](../spacemit-data/provenance/COVERAGE.md) | Complete available-source K1/K3 register corpus, including pinmux; deterministic generated types and distinct AP/RCPU/secure metadata |
 | [Runtime](spacemit-rt/README.md) | Separate N308/RT24 startup, traps and hard-float context; independent hart1 image; cold-entry/linker checks |
-| [HAL](embassy-spacemit/README.md) | Generated PAC UART polling, controllers, native Embassy timer/executor, bounded mailbox callbacks/deferred rearming |
+| [HAL](embassy-spacemit/README.md) | UART, GPIO/edge snapshots, K1 pinmux, PWM, watchdog, bounded I²C/SPI polling, owned clock/reset requests, controllers and native Embassy time/executor/mailbox |
 | [IPC](spacemit-ipc/README.md) | Checked Linux-compatible legacy split rings, C-exact writable resource table, RPMsg NS/receive/reply |
 | [RPMI](spacemit-rpmi/README.md) | Bounded volatile queues and native service wire behavior; physical services default unsupported |
 | [Firmware](firmware/README.md) | Actual linked K1, K3 core1 and experimental core0; shared service-loop host simulator, real IRQ/mailbox callbacks and local critical sections |
+| [Applications](../mcu-runtime/app-coprocessor/spacemit/README.md) | Standalone `mcu-runtime` package reusing the canonical entry and deployment gate; three independent debug/release images |
 | [Tools](tools/README.md) | ELF entry/segments/resource gates, reproducible unmodified-C Base oracle, non-deployable FIT structural tests, fail-closed input preflight |
 
 The deployment direction is **vendor K3 core0 plus Rust core1**, not management
@@ -28,8 +29,11 @@ management-ready**. HSM, clock, voltage and power operations remain fail-closed.
 K1's `rcpu-pwr-management-service`, suspend/resume and hibernation are unsupported;
 no PM endpoint, success string or resource-table PM flag is fabricated. A reviewed
 host configuration must disable/avoid those paths, not merely omit the endpoint.
-GPIO/I2C/SPI/PWM/watchdog/clock-reset/pinmux drivers are not delivered. Their
-source-described registers are now included in the expanded PAC: 153 added
+Source-backed GPIO, K1 pinmux, PWM/watchdog, I²C/SPI polling and per-peripheral
+clock/reset request drivers are delivered with explicit unsafe board ownership
+boundaries and standard embedded-hal traits. No async serial/edge-wait claim,
+full clock graph, K3 pinmux encoding, broad DMA/CAN or board sensor/fan service
+is fabricated. Their source-described registers are in the expanded PAC: 153 added
 blocks, 6,444 register views, 13,491 reused/compressed field definitions and 498
 address/view instances. These are definition counts, not unique silicon words.
 All 1,771 register-oriented corpus candidates are accounted, with exact source
@@ -50,7 +54,11 @@ bash tools/check.sh /tmp/spacemit-research
 nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 ```
 
-See `tools/README.md` for individual commands. The matrix links debug and release
+See `tools/README.md` for individual commands. The HAL matrix passes 113 unit
+tests across no-chip/K1/K3-0/K3-1 plus three compile-fail clock-capability probes,
+strict Clippy, RV32/RV64 builds and eight rejection cases. The separate
+`mcu-runtime/app-coprocessor/spacemit/check.sh` validates its application package
+and six linked images without altering the existing ASPEED applications/locks. The matrix links debug and release
 K1 RV32 and both K3 RV64 images, validates ELF entries, float ABI, all LOAD bounds,
 C-exact 256-byte writable/aligned resource tables and absent physical contracts.
 Artifacts: `target/integration/*.elf`, `*.readelf.txt`, `structural-test-*.itb`.
