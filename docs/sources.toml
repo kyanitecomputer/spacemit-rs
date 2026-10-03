@@ -28,14 +28,14 @@ name = "SpacemiT Linux K1"
 url = "https://github.com/spacemit-com/linux-6.6"
 ref = "k1-bl-v2.2.y"
 revision = "31c449aeaad8c7759bc983ca0e26946e5b6746dc"
-notes = "Inspected drivers/remoteproc/spacemit/k1x-rproc.c for ELF loading, DT entry point, DDR remapping and RPMsg power-management dependency."
+notes = "Inspected remoteproc for ELF loading, DT entry, DDR remapping and RPMsg PM. Complete PAC IO/media supplements use independently fingerprinted files at this revision, including camera/display/GPU accessor evidence; mask typedefs do not establish native MMIO width or BVNC applicability."
 
 [[source]]
 name = "SpacemiT documentation"
 url = "https://github.com/spacemit-com/docs-chip"
 ref = "main"
 revision = "99fc06777f48f8b2c2f901c2af8056b603645b6c"
-notes = "Official datasheets and register-level user manuals in Markdown, with PDF links. K1 datasheet V7.1 / manual V6.3; K3 datasheet V1.9 / manual V1.13. Downloaded 61 English Markdown documents; probed K1 RCPU and K3 UART, timer/watchdog and mailbox field tables. No SVD/XML or root license found in the reviewed tree. Public PDF notices reserve rights; redistribution terms require clarification. Not a full TRM audit."
+notes = "Official datasheets and register-level user manuals in Markdown, with PDF links. K1 datasheet V7.1 / manual V6.3; K3 datasheet V1.9 / manual V1.13. Downloaded 61 English Markdown documents. After the initial four-chapter probe, complete PAC accounting covers all 1771 register-oriented corpus candidates plus 44 genuine additional headers, including K1 pinout/MFPR and datasheet repetitions. No SVD/XML or root license found. Original compact numeric facts and corrections are retained, not wholesale prose/PDFs; this is not a full programming-sequence or license audit."
 
 [[source]]
 name = "Kyanite ASPEED Rust HAL"
@@ -96,12 +96,24 @@ pages = 151
 [[document]]
 name = "K1 English user manual"
 url = "https://cdn-resource.spacemit.com/file/chip/K1/K1_User_Manual_en.pdf"
-notes = "Official link from the pinned Markdown index; HTTP HEAD 200 verified. PDF content not extracted in this probe; manual version V6.3 comes from pinned Markdown."
+version = "V6.3"
+version_date = "2026-08-31"
+retrieved = "2026-10-03"
+sha256 = "484fe0fb426d67c0472cd17e430f9abea00538fa42432431252f8e031c0af88d"
+size_bytes = 11829255
+pages = 778
+notes = "Full PDF downloaded and layout text extracted locally for the complete PAC expansion. Cover/revision agrees with pinned Markdown; descriptive prose and PDF are not redistributed."
 
 [[document]]
 name = "K3 English user manual"
 url = "https://cdn-resource.spacemit.com/file/chip/K3/k3_um_en.pdf"
-notes = "Official link from the pinned Markdown index; HTTP HEAD 200 verified. PDF content not extracted in this probe; manual version V1.13 comes from pinned Markdown."
+version = "V1.13"
+version_date = "2026-09-24"
+retrieved = "2026-10-03"
+sha256 = "570d7cf33ec28d1b537057350d462ab8c15fb8044fb3fb86855d0e10c6772c25"
+size_bytes = 19002735
+pages = 715
+notes = "Full PDF downloaded and layout text extracted locally for the complete PAC expansion. Cover/revision agrees with pinned Markdown; descriptive prose and PDF are not redistributed."
 
 # Mechanical counts from a temporary conservative line-based reader, not verified
 # register coverage. Field rows include reserved fields; rejected rows stay errors.
@@ -151,7 +163,7 @@ name = "SpacemiT Linux K3 host observation"
 url = "https://github.com/spacemit-com/linux-6.6"
 ref = "master"
 revision = "cee9395acd8043be0644b25c34bfa86623f2b935"
-notes = "Public K3 DT/clock-consumer observation only; not a proven matched RPMI deployment. API tree truncation did not establish absence of other consumers."
+notes = "Public K3 DT/clock-consumer observation, not a proven matched RPMI deployment. This revision also supplies actual K1 DTS, PLIC/CLINT and pinctrl facts used by the full PAC; per-file hashes and chip evidence remain distinct from the 31c449 K1 IO/media observation. Earlier API tree truncation did not establish absence of other consumers."
 
 # Supplied loader files are byte-pinned independently of repository references.
 # These inputs were not imported and are not certified deployed board sources.
@@ -183,4 +195,15 @@ notes = "Rebuilt from pinned external C Base/context/sysmsi/shmem/transport and 
 name = "Generated PAC provenance"
 research_path = "../spacemit-data"
 source_hash_manifest = "../spacemit-data/provenance/sources.json"
-notes = "Reviewed UART/timer/controller/mailbox/boot subset; deterministic generation and RV32/RV64 software checks. Generator lock retained, generated PAC never hand-edited; no hardware mapping/cache certification."
+expanded_source_manifests = "../spacemit-data/provenance/expanded/*.json"
+coverage_inventory = "../spacemit-data/provenance/COVERAGE.md"
+expanded_manifests = 8
+expanded_blocks = 153
+expanded_register_views = 6444
+expanded_field_definitions = 13491
+source_view_instances = 498
+corpus_candidates = 1771
+unique_document_table_headers = 1815
+source_entries = 207
+unique_source_identities = 185
+notes = "Complete available-source K1/K3 PAC: all register-bearing manual chapters plus pinned C facts, including MFPR. Counts are views/reused fields, not unique silicon. Native GPU accessor widths, GPIO masks and command/W0C aliases corrected and independently rechecked. All original header offset/field-span facts retained in explicit uninstantiated variants where needed. Offline deterministic generation, strict original-source checks, semantic/compile-fail tests and RV32/RV64 consumer gates pass. Old selected APIs, locks and firmware/HAL/runtime contracts unchanged. Hardware testing is deferred, not a PAC delivery gate; no address translation/cache/ownership certification."

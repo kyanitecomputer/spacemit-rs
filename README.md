@@ -14,6 +14,7 @@ readiness. Do not deploy the software FIT fixtures.**
 
 | Component | Implemented scope |
 | --- | --- |
+| [PAC](../spacemit-data/provenance/COVERAGE.md) | Complete available-source K1/K3 register corpus, including pinmux; deterministic generated types and distinct AP/RCPU/secure metadata |
 | [Runtime](spacemit-rt/README.md) | Separate N308/RT24 startup, traps and hard-float context; independent hart1 image; cold-entry/linker checks |
 | [HAL](embassy-spacemit/README.md) | Generated PAC UART polling, controllers, native Embassy timer/executor, bounded mailbox callbacks/deferred rearming |
 | [IPC](spacemit-ipc/README.md) | Checked Linux-compatible legacy split rings, C-exact writable resource table, RPMsg NS/receive/reply |
@@ -27,7 +28,14 @@ management-ready**. HSM, clock, voltage and power operations remain fail-closed.
 K1's `rcpu-pwr-management-service`, suspend/resume and hibernation are unsupported;
 no PM endpoint, success string or resource-table PM flag is fabricated. A reviewed
 host configuration must disable/avoid those paths, not merely omit the endpoint.
-GPIO/I2C/SPI/PWM/watchdog/clock-reset/pinmux drivers are not delivered.
+GPIO/I2C/SPI/PWM/watchdog/clock-reset/pinmux drivers are not delivered. Their
+source-described registers are now included in the expanded PAC: 153 added
+blocks, 6,444 register views, 13,491 reused/compressed field definitions and 498
+address/view instances. These are definition counts, not unique silicon words.
+All 1,771 register-oriented corpus candidates are accounted, with exact source
+gaps and uninstantiated portable GPU variants retained rather than guessed.
+Source/API reviews and the complete software gate pass. Hardware testing is
+deferred and is not a PAC generation/delivery prerequisite.
 
 ## Reproduce without hardware
 
