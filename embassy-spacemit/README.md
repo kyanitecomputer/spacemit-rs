@@ -131,6 +131,26 @@ function assignment is invented. K3 does not inherit the K1 MFPR encoding;
 its board pinctrl programming still requires a separately reviewed typed layout.
 Source: K1 pinout chapter3 MFPR fields.
 
+## Inherited-clock PWM and watchdog
+
+`pwm::Pwm` consumes a board-mapped channel and a confirmed inherited input rate.
+Its checked u128 arithmetic produces a six-bit prescaler and ten-bit period/duty,
+preserves shutdown/counter policy, and implements embedded-hal `SetDutyCycle`.
+Full-duty support is an explicit board capability: an unrepresentable full duty
+without FD fails rather than silently shortening the period. Clock gating and
+safe output handover stay with the owning board adapter; programming itself is
+not advertised as an enable/disable command. Source: K1 chapter14, K3 PWM and
+ESOS `drivers/pwm/pwm-pxa.c` equations.
+
+`watchdog::Watchdog` uses the documented 16-bit match field, protected BABA/EB10
+sequence for every write, direct W0C status clearing and bounded double-read
+counter sampling. Interrupt mode is explicit; reset mode additionally requires
+an unsafe board-confirmed reset-route/policy boundary. No global reset/PM words,
+clock gates or general timer channels are changed. Stop/enable requests do not
+claim synchronous completion of the documented clock-domain synchronizers.
+Sources: K1 top-system and K3 timer/watchdog, plus ESOS watchdog writes. The
+inherited watchdog rate is supplied, not assumed to be the vendor's 256 Hz.
+
 ## Vendor comparison / access semantics
 
 Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
@@ -170,7 +190,7 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/21/19/19 for no-chip/K1/K3-0/
+negative feature/architecture gates. Tests total 12/26/24/24 for no-chip/K1/K3-0/
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds and MFPR encoding/applicability. No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed

@@ -34,7 +34,11 @@ pub mod notification;
 mod peripherals;
 #[cfg(feature = "k1-rcpu")]
 pub mod pinmux;
+#[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
+pub mod pwm;
 pub mod timer;
+#[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
+pub mod watchdog;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
 pub use peripherals::*;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
