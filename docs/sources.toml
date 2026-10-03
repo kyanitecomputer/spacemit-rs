@@ -1,0 +1,59 @@
+# Research snapshot, not a dependency lockfile.
+# No vendor source code is vendored into this repository.
+review_date = "2026-10-03"
+
+[[source]]
+name = "SpacemiT ESOS"
+url = "https://github.com/spacemit-com/esos"
+ref = "k3-br-v1.0.y"
+revision = "e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b"
+notes = "Contains both N308/K1 and RT24/K3 BSPs, startup, linkers, mailbox, OpenAMP, RPMI and PM code. Per-file licenses must be checked; librpmi is BSD-2-Clause."
+
+[[source]]
+name = "SpacemiT ESOS-lite"
+url = "https://github.com/spacemit-com/esos-lite"
+ref = "k3-br-v1.0.y"
+revision = "1e166dbeaa55ea6a572c2dc9b567a16b29b3ea38"
+notes = "Companion dependency. Repository structure inspected, not its full implementation."
+
+[[source]]
+name = "SpacemiT U-Boot K3"
+url = "https://github.com/spacemit-com/uboot-2022.10"
+ref = "k3-br-v1.0.y"
+revision = "28805afe074715a0ede143d42999ea06bee58fbd"
+notes = "Inspected board/spacemit/k3/spl.c and drivers/remoteproc/k3-rproc.c for FIT loading, hart IDs and both readiness handshakes."
+
+[[source]]
+name = "SpacemiT Linux K1"
+url = "https://github.com/spacemit-com/linux-6.6"
+ref = "k1-bl-v2.2.y"
+revision = "31c449aeaad8c7759bc983ca0e26946e5b6746dc"
+notes = "Inspected drivers/remoteproc/spacemit/k1x-rproc.c for ELF loading, DT entry point, DDR remapping and RPMsg power-management dependency."
+
+[[source]]
+name = "SpacemiT datasheets"
+url = "https://github.com/spacemit-com/docs-chip"
+ref = "main"
+revision = "99fc06777f48f8b2c2f901c2af8056b603645b6c"
+notes = "Reviewed K1 RCPU and K3 RT24 portions. Not a full register TRM audit."
+
+[[source]]
+name = "Kyanite ASPEED Rust HAL"
+url = "https://github.com/kyanitecomputer/aspeed-rs"
+ref = "main"
+revision = "e10a8d1e7c0fd3867a2f872443f72a2614955903"
+notes = "Public reference revision recorded; architecture also reviewed in existing local README, workspace and RV32 startup/time-driver files. Local files can differ from this revision."
+
+[[source]]
+name = "Kyanite MCU runtime"
+url = "https://github.com/kyanitecomputer/mcu-runtime"
+ref = "main"
+revision = "7be6318f715c800b0666d864f8752fcfabad46f3"
+notes = "Public reference revision recorded; local README reviewed for HAL/application separation. Its title still uses the old aspeed-mcu-runtime name."
+
+[[source]]
+name = "Embassy"
+url = "https://github.com/embassy-rs/embassy"
+ref = "main"
+revision = "ae258ddd1b2a45715aef5ac12a70434b94e96139"
+notes = "Reviewed executor Cargo features: platform-riscv32, platform-riscv64, executor-thread. This is a research baseline, not a tested dependency selection."
