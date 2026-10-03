@@ -179,6 +179,17 @@ sequence, repeated START, final NAK/STOP, arbitration/backpressure and finite po
 budgets. They are protocol software models, not physical bus validation or
 executed-C differentials. These drivers are polling, not advertised as async.
 
+## Owned clock/reset request words
+
+`clock::ClockGate` reserves one generated ordinary RW gate/reset word. Its sealed
+`GateWord` capability accepts only reviewed K1/K3 per-peripheral types; raw words
+and self-clearing PMU request layouts cannot enter the RMW API. Explicit APB,
+functional-clock and reset requests preserve selectors/dividers/reserved bits.
+No PLL/rate/parent, global reset or PM vote is changed. The board owns all consumers,
+sequencing, quiescence and source-confirmed settling; register readback is not
+proof of propagated downstream clock/reset state. Secure/global layouts are not
+silently included. RAM and compile-fail probes test that boundary, not silicon.
+
 ## Vendor comparison / access semantics
 
 Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
@@ -218,9 +229,10 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/34/32/32 for no-chip/K1/K3-0/
+negative feature/architecture gates. Tests total 12/35/33/33 for no-chip/K1/K3-0/
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
-preservation, R-GPIO bounds and MFPR encoding/applicability. No device MMIO is executed in host tests; UART tests use aligned ordinary
+preservation, R-GPIO bounds MFPR encoding/applicability, checked PWM/watchdog arithmetic, serial command
+models, clock-word preservation and three compile-fail doctests. No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
 code uses typed generated PAC methods exclusively; no raw volatile accesses,
 register layout copies, tock-registers blocks, or placeholder peripheral APIs.

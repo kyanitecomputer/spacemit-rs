@@ -25,6 +25,8 @@ compile_error!("RT24 requires RV64");
 ))]
 compile_error!("time-driver requires a selected auxiliary core");
 
+#[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
+pub mod clock;
 #[cfg(feature = "executor")]
 pub mod executor;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
