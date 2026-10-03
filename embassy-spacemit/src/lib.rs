@@ -29,6 +29,8 @@ compile_error!("time-driver requires a selected auxiliary core");
 pub mod executor;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
 pub mod gpio;
+#[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
+pub mod i2c;
 pub mod notification;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
 mod peripherals;
@@ -36,6 +38,8 @@ mod peripherals;
 pub mod pinmux;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
 pub mod pwm;
+#[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
+pub mod spi;
 pub mod timer;
 #[cfg(any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1"))]
 pub mod watchdog;

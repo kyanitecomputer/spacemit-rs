@@ -151,6 +151,34 @@ claim synchronous completion of the documented clock-domain synchronizers.
 Sources: K1 top-system and K3 timer/watchdog, plus ESOS watchdog writes. The
 inherited watchdog rate is supplied, not assumed to be the vendor's 256 Hz.
 
+## Bounded polling I2C and SPI
+
+`i2c::I2c::inherited` adopts a board-confirmed idle standard/fast-mode byte
+master, preserving its source-established timing/divider configuration. It
+implements embedded-hal seven-bit transactions, merges consecutive same-direction
+operations, uses repeated START on direction changes and NAK on the final read
+of a group. STOP completion and bus release must be observed. One operation-wide
+register-read budget bounds every poll. Native command/status aliases use direct
+writes, not command-register RMW. FIFO/DMA/high-speed modes, ten-bit addresses,
+empty individual operations/address-only probes and automatic bus recovery are
+explicitly unsupported. Arbitration/active errors poison the driver until the
+board quiesces/recreates it; no forced STOP into another master's bus or replay.
+
+`spi::Spi` implements embedded-hal `SpiBus<u8>` for an inherited unpacked
+Motorola master. Each transmitted word drains exactly one RX word using native
+32-bit FIFO accesses; unequal transfers pad with zero and discard unmatched RX.
+A shared bounded budget also covers final busy/TX-empty flush. Packed/extended/
+endian FIFO, DMA, slave, network, RX-only and IRQ operation are rejected rather
+than guessed. Mode/rate and external chip-select remain board responsibilities;
+this is not `SpiDevice`. Stale FIFO data and status errors cannot become success;
+active failures require board recovery before reuse.
+
+Sources: ESOS `drivers/i2c/i2c-k1.{c,h}` and `drivers/spi/k1x_spi.{c,h}` plus both
+manuals' typed I2C/SPI layouts. Deterministic scripted-status tests compare command
+sequence, repeated START, final NAK/STOP, arbitration/backpressure and finite poll
+budgets. They are protocol software models, not physical bus validation or
+executed-C differentials. These drivers are polling, not advertised as async.
+
 ## Vendor comparison / access semantics
 
 Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
@@ -190,7 +218,7 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/26/24/24 for no-chip/K1/K3-0/
+negative feature/architecture gates. Tests total 12/34/32/32 for no-chip/K1/K3-0/
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds and MFPR encoding/applicability. No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
