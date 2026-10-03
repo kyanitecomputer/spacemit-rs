@@ -280,7 +280,8 @@ negative feature/architecture gates. Tests total 12/45/45/45 for no-chip/K1/K3-0
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds MFPR encoding/applicability, checked PWM/watchdog arithmetic, serial command
 models, IRQ-backed async cancellation/wakeup/public-trait checks, K3 pinmux
-conflict boundaries, clock-word preservation and five compile-fail doctests. No device MMIO is executed in host tests; UART tests use aligned ordinary
+conflict boundaries, clock-word preservation and three compile-fail doctests per selected chip
+(nine runs overall). No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
 code uses typed generated PAC methods exclusively; no raw volatile accesses,
 register layout copies, tock-registers blocks, or placeholder peripheral APIs.

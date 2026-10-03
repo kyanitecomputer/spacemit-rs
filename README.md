@@ -61,7 +61,7 @@ nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 ```
 
 See `tools/README.md` for individual commands. The HAL matrix passes147 unit
-tests across no-chip/K1/K3-0/K3-1 plus five compile-fail capability/lifetime probes,
+tests across no-chip/K1/K3-0/K3-1 plus nine compile-fail capability/lifetime runs (three per chip),
 strict Clippy, RV32/RV64 builds and eight rejection cases. The separate
 `mcu-runtime/app-coprocessor/spacemit/check.sh` validates its application package
 and six linked images without altering the existing ASPEED applications/locks. The matrix links debug and release
