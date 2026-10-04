@@ -332,6 +332,48 @@ mod hardware {
             Ok(())
         })
     }
+    // Exercise real Embassy deadlines with the native PAC clock backed by RAM.
+    // Tests alone may substitute this clock; production still requires init().
+    #[cfg(test)]
+    pub(crate) fn with_test_clock(test: impl FnOnce(&dyn Fn(u64))) {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = LOCK.lock().unwrap();
+        let words = std::vec![core::cell::Cell::new(0u64); 0xc000 / 8].into_boxed_slice();
+        let regs = unsafe { Registers::from_ptr(words.as_ptr().cast_mut().cast()) };
+        #[cfg(feature = "k1-rcpu")]
+        let time_address = regs.mtime_lo().as_ptr() as usize;
+        #[cfg(not(feature = "k1-rcpu"))]
+        let time_address = regs.mtime().as_ptr() as usize;
+        let offset = time_address - words.as_ptr() as usize;
+        assert_eq!(offset % 8, 0);
+        #[cfg(feature = "k1-rcpu")]
+        assert_eq!(regs.mtime_hi().as_ptr() as usize, time_address + 4);
+        let counter = &words[offset / 8];
+        let saved = critical_section::with(|cs| {
+            core::mem::replace(
+                &mut *DRIVER.state.borrow(cs).borrow_mut(),
+                State {
+                    clock: Some(Clock(regs)),
+                    queue: AlarmQueue::new(),
+                },
+            )
+        });
+        struct Restore(Option<State>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                critical_section::with(|cs| {
+                    *DRIVER.state.borrow(cs).borrow_mut() = self.0.take().unwrap()
+                });
+            }
+        }
+        let _restore = Restore(Some(saved)); // Also restore before RAM is freed on panic.
+        test(&|ticks| {
+            // Mutate simulation RAM, not a writable alias of hardware mtime.
+            // In particular, the generated RT24 mtime accessor remains RO.
+            critical_section::with(|_| counter.set(ticks));
+            on_interrupt();
+        });
+    }
     /// RT24 MachineTimer / N308 ECLIC IRQ7 trap hook. Timer deassertion is an
     /// absolute compare write; do not clear ECLIC IP for this level IRQ.
     pub fn on_interrupt() {
@@ -349,6 +391,13 @@ mod hardware {
     any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1")
 ))]
 pub use hardware::{TimerInitError, init, on_interrupt};
+
+#[cfg(all(
+    test,
+    feature = "time-driver",
+    any(feature = "k1-rcpu", feature = "k3-rcpu0", feature = "k3-rcpu1")
+))]
+pub(crate) use hardware::with_test_clock;
 
 // Tests the real embassy_time::Timer future through the same deadline engine,
 // not a hand-rolled Future. Only the MMIO clock is replaced by deterministic time.

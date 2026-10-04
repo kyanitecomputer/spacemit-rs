@@ -176,7 +176,7 @@ alive. Drop cancels outstanding local state; late IRQs cannot dereference a
 dropped driver's registers. Async tests exercise latched pulses, waker
 replacement, enable/recheck races, spurious IRQs, cancellation, line errors,
 backpressure and public traits against scripted models/RAM, not physical buses.
-I²C/SPI below remain explicitly polling, not async wrappers.
+I²C/SPI retain polling APIs and additionally provide the IRQ-backed bus APIs below.
 
 ## Inherited-clock PWM and watchdog
 
@@ -224,7 +224,66 @@ Sources: ESOS `drivers/i2c/i2c-k1.{c,h}` and `drivers/spi/k1x_spi.{c,h}` plus bo
 manuals' typed I2C/SPI layouts. Deterministic scripted-status tests compare command
 sequence, repeated START, final NAK/STOP, arbitration/backpressure and finite poll
 budgets. They are protocol software models, not physical bus validation or
-executed-C differentials. These drivers are polling, not advertised as async.
+executed-C differentials. These original APIs remain polling.
+
+## IRQ-backed async I2C and SPI
+
+`unsafe i2c.into_async(&mut i2c::IrqState, timeout)` returns `AsyncI2c` and
+`I2cIrq`; the equivalent SPI method returns `AsyncSpi` and `SpiIrq`. `timeout`
+is a positive `embassy_time::Duration`, not the polling constructor's read budget
+(which is unused by async operations). They implement `embedded-hal-async`
+seven-bit `I2c` and eight-bit `SpiBus`. Both use caller-owned exclusive storage,
+local-only handles, a working Embassy time driver and explicit same-hart board
+IRQ dispatch. They install no globals and infer no controller source number.
+Configure/reserve the bus and mask its board IRQ before adopting/installing the
+pair; then route its dedicated IRQ to `irq.on_interrupt()` before completion.
+
+I2C keeps same-direction grouping, repeated START, final read-group NAK and
+observed STOP. ITE/IRF IRQs correspond to completed bytes including ACK. The ISR
+latches ACK/error/STOP snapshots before W1C, masks IRQs without replaying TB/START,
+and wakes outside the borrow; only tasks read/write IDBR. ICR master-stop IRQ
+bit25 is distinct from detection bit26. Stale transmit-empty/NAK indications in
+receive mode cannot satisfy the next transmit wait. Errors are rechecked before
+a new byte, including after an inter-byte cooperative yield. FIFO/DMA/high-speed,
+ten-bit addresses and empty individual operations remain unsupported.
+
+SPI deliberately permits **one outstanding byte**, not a pipelined FIFO driver.
+It programs only TFT/RFT to zero while idle, so even a single RX tail reaches the
+IRQ threshold; no hardware timeout or DMA is needed. K1's mixed FIFO word uses
+its direct write alias with STRF reset request suppressed, not `.modify()`.
+Each TX still drains exactly one RX, with zero padding/discard for unequal
+transfers. The ISR reads status and retains errors before W1C but never reads
+FIFO data or user buffers. SSINTEN RIM/TIM have inverted polarity: idle/cancel
+writes0x30, not zero; receive-overrun and bit-count-error IRQs are enabled while
+waiting. Mode/rate/CS remain board-owned. No packing, slave, network or DMA mode
+is added. Polling adoption also accepts the documented RIM/TIM mask settings;
+its dedicated board IRQ must remain masked.
+
+One absolute wall-clock deadline covers the **entire operation**, including
+final STOP/bus release or SPI flush. Deadline arithmetic is checked, and new
+commands/FIFO writes check expiry before committing more progress. Tasks yield
+between bytes; ISRs take one bounded snapshot/mask/ack. There is no proven extra
+I2C bus-release or SPI BSY-deassertion IRQ: after byte/STOP completion these final
+checks sleep50µs on Embassy time, with the same deadline still in force. TFS is
+not used as an idle interrupt, preventing a level storm.
+
+These bus operations are **not cancellation-safe transactions**. Bytes may
+already be on the wire and earlier read/in-place elements may be updated. After
+any started operation is dropped, times out or fails, `recovery_required()` is
+true and subsequent work fails `RecoveryRequired`. Timeout explicitly masks and
+poisons before returning, even if its completed future has not yet been dropped.
+No forced STOP after arbitration loss, replay, FIFO drain/reset or automatic CS
+handover is attempted. Board must quiesce/recover and rebuild the driver. An
+unpolled future or an expired pre-start deadline transfers nothing.
+
+Models exercise IRQ-before/recheck races, coalesced STOP/data, waker replacement,
+spurious/late IRQs, partial progress, short tails and real Embassy deadlines.
+Deadline tests substitute RAM for the native counter but use the real timer
+queue/IRQ hook; generated RT24 mtime stays read-only. The separate
+`tools/check-async-bus-oracle.py` compiles31 pinned C/Rust numeric encodings with
+an unsigned host BIT shim. This is **not** an executed vendor-driver differential
+or physical IRQ/bus proof. No fresh independent review is claimed for this
+parent-written increment.
 
 ## Owned clock/reset request words
 
@@ -276,12 +335,12 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/45/45/45 for no-chip/K1/K3-0/
+negative feature/architecture gates. Tests total 12/65/65/65 for no-chip/K1/K3-0/
 K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds MFPR encoding/applicability, checked PWM/watchdog arithmetic, serial command
 models, IRQ-backed async cancellation/wakeup/public-trait checks, K3 pinmux
-conflict boundaries, clock-word preservation and three compile-fail doctests per selected chip
-(nine runs overall). No device MMIO is executed in host tests; UART tests use aligned ordinary
+conflict boundaries, real bus-deadline wake/cancel checks, clock-word preservation
+and seven compile-fail doctests per selected chip (21 runs overall). No device MMIO is executed in host tests; UART tests use aligned ordinary
 storage and are not a DLAB/FIFO hardware model. Reviewed
 code uses typed generated PAC methods exclusively; no raw volatile accesses,
 register layout copies, tock-registers blocks, or placeholder peripheral APIs.

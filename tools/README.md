@@ -16,6 +16,7 @@ cargo clippy --locked -p spacemit-firmware --lib --tests -- -D warnings
 bash embassy-spacemit/check.sh
 bash spacemit-rt/tests/smoke.sh
 python3 tools/check-c-oracle.py /tmp/spacemit-research/esos-full
+python3 tools/check-async-bus-oracle.py /tmp/spacemit-research/esos-full
 python3 spacemit-ipc/tests/generate_fixtures.py /tmp/spacemit-research/esos-full
 bash tools/build-firmware.sh
 nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
@@ -43,6 +44,15 @@ compiled externally, not copied here. `c-oracle/fixtures.c` and RT shims are the
 original supplied host harness; a coherent pthread/host fence is not physical
 RT24 cache behavior. Non-Base RPMI tests are source-derived, not executed-C
 service differentials. IPC fixtures compile actual pinned C layouts/initializers.
+
+`check-async-bus-oracle.py` checks the exact SHA256 of two ESOS headers, extracts
+compact numeric enums/macros into temporary files, then compiles those C facts
+and the actual HAL Rust constants. It checks31 IRQ/status/command/threshold
+encodings. Its unsigned host-only BIT shim avoids signed BIT31 shift UB while
+preserving the32-bit numeric values. It does **not** compile or compare vendor
+I2C/SPI driver behavior or prove IRQ routing, FIFO timing or physical buses.
+Behavior/deadline/cancellation checks are HAL software models, including actual
+Embassy timeout futures and native PAC counter reads against simulation RAM.
 
 `test_tools.py` independently checks six integrated ELFs, corrupted-entry/table
 rejection, missing physical inputs and production-packaging refusal. Explicit

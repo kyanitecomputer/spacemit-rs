@@ -16,7 +16,7 @@ readiness. Do not deploy the software FIT fixtures.**
 | --- | --- |
 | [PAC](../spacemit-data/provenance/COVERAGE.md) | Complete available-source K1/K3 register corpus, including pinmux; deterministic generated types and distinct AP/RCPU/secure metadata |
 | [Runtime](spacemit-rt/README.md) | Separate N308/RT24 startup, traps and hard-float context; independent hart1 image; cold-entry/linker checks |
-| [HAL](embassy-spacemit/README.md) | Polling/async UART, GPIO/edge snapshots and async waits, K1/K3 pinmux subsets, PWM, watchdog, bounded I²C/SPI polling, owned clock/reset requests, controllers and native Embassy time/executor/mailbox |
+| [HAL](embassy-spacemit/README.md) | Polling/async UART, GPIO/edge snapshots and async waits, K1/K3 pinmux subsets, PWM, watchdog, polling and IRQ-backed async I²C/SPI, owned clock/reset requests, controllers and native Embassy time/executor/mailbox |
 | [IPC](spacemit-ipc/README.md) | Checked Linux-compatible legacy split rings, C-exact writable resource table, RPMsg NS/receive/reply |
 | [RPMI](spacemit-rpmi/README.md) | Bounded volatile queues and native service wire behavior; physical services default unsupported |
 | [Firmware](firmware/README.md) | Actual linked K1, K3 core1 and experimental core0; shared service-loop host simulator, real IRQ/mailbox callbacks and local critical sections |
@@ -29,21 +29,24 @@ management-ready**. HSM, clock, voltage and power operations remain fail-closed.
 K1's `rcpu-pwr-management-service`, suspend/resume and hibernation are unsupported;
 no PM endpoint, success string or resource-table PM flag is fabricated. A reviewed
 host configuration must disable/avoid those paths, not merely omit the endpoint.
-Source-backed GPIO, family-specific pinmux subsets, PWM/watchdog, I²C/SPI polling
+Source-backed GPIO, family-specific pinmux subsets, PWM/watchdog, polling/async I²C/SPI
 and per-peripheral clock/reset request drivers use explicit unsafe ownership
 boundaries and standard embedded-hal traits. GPIO additionally implements async
 edge/level waits; UART RX/TX implement embedded-io-async0.7 using dedicated local
 IRQ handles. Cancellation/waker tests pass. UART TEMT flush uses timer-based
 checks, not an invented dedicated IRQ. K3 preserves Schmitt/drive and QSPI-label
 conflicts rather than guessing; raw drive writes need separate board approval.
-Async I²C/SPI, a full clock graph, broad DMA/CAN and board sensor/fan services
-remain outside this subset. The expanded PAC now has154 added blocks,6,597
+I²C/SPI additionally implement embedded-hal-async with real operation-wide
+deadlines, explicit IRQ handles and recovery-required partial cancellation.
+SPI is conservative, one outstanding byte; final bus-idle checks use timer sleeps.
+A full clock graph, broad DMA/CAN and board sensor/fan services remain outside
+this subset. The expanded PAC now has154 added blocks,6,597
 register views,13,497 reused/compressed field definitions and499
 address/view instances. These are definition counts, not unique silicon words.
 All 1,771 register-oriented corpus candidates are accounted, with exact source
 gaps and uninstantiated portable GPU variants retained rather than guessed.
-Prior corpus source/API reviews are retained; the K3 pinmux/async increment has
-parent source/C/PDF cross-checks and complete software gates, not a fresh
+Prior corpus source/API reviews are retained; subsequent pinmux/async increments
+have parent source/numeric-C/PDF cross-checks and complete software gates, not a fresh
 independent review or hardware proof. Hardware testing is
 deferred and is not a PAC generation/delivery prerequisite.
 
@@ -60,8 +63,8 @@ bash tools/check.sh /tmp/spacemit-research
 nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 ```
 
-See `tools/README.md` for individual commands. The HAL matrix passes147 unit
-tests across no-chip/K1/K3-0/K3-1 plus nine compile-fail capability/lifetime runs (three per chip),
+See `tools/README.md` for individual commands. The HAL matrix passes207 unit
+tests across no-chip/K1/K3-0/K3-1 plus21 compile-fail capability/lifetime runs (seven per chip),
 strict Clippy, RV32/RV64 builds and eight rejection cases. The separate
 `mcu-runtime/app-coprocessor/spacemit/check.sh` validates its application package
 and six linked images without altering the existing ASPEED applications/locks. The matrix links debug and release

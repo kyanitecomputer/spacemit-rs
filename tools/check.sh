@@ -14,6 +14,7 @@ for target in riscv32imafc-unknown-none-elf riscv64gc-unknown-none-elf; do
     llvm-readelf -SW "target/$target/release/examples/resource-object" > "target/resource-object-$target.readelf.txt"
 done
 python3 tools/check-c-oracle.py "$research/esos-full"
+python3 tools/check-async-bus-oracle.py "$research/esos-full"
 # Generator checks its pinned C inputs, compiles fixtures from actual C layouts.
 python3 spacemit-ipc/tests/generate_fixtures.py "$research/esos-full"
 bash tools/build-firmware.sh

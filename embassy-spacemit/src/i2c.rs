@@ -21,6 +21,8 @@ const BUS_ERROR: u32 = 1 << 22;
 pub enum Error {
     InvalidAddress,
     InvalidBudget,
+    InvalidTimeout,
+    Overrun,
     EmptyOperation,
     UnsupportedMode,
     Disabled,
@@ -37,6 +39,7 @@ impl embedded_hal::i2c::Error for Error {
             Self::Arbitration => ErrorKind::ArbitrationLoss,
             Self::NoAcknowledge => ErrorKind::NoAcknowledge(NoAcknowledgeSource::Unknown),
             Self::Bus => ErrorKind::Bus,
+            Self::Overrun => ErrorKind::Overrun,
             _ => ErrorKind::Other,
         }
     }
@@ -62,9 +65,12 @@ impl Io for PacIo {
     }
     fn acknowledge(&mut self, bits: u32) {
         self.0.isr_write().write(|v| v.0 = bits & 0xfffc_0000);
+        crate::mailbox::mmio_fence();
     }
     fn command(&mut self, bits: u32) {
+        crate::mailbox::mmio_fence(); // IDBR/ACK must precede the next command.
         self.0.icr_write().write(|v| v.0 = bits);
+        crate::mailbox::mmio_fence(); // Enable-before-status, mask-before-completion.
     }
     fn transmit(&mut self, byte: u8) {
         self.0.idbr_write().write(|v| v.0 = u32::from(byte));
@@ -252,6 +258,10 @@ impl embedded_hal::i2c::I2c for I2c {
         self.master.transfer(address, operations)
     }
 }
+#[path = "i2c_async.rs"]
+mod asynchronous;
+pub use asynchronous::{AsyncI2c, I2cIrq, IrqState};
+
 #[cfg(test)]
 mod tests {
     use super::*;

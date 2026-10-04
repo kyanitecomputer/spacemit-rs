@@ -14,6 +14,7 @@ const ERRORS: u32 = (1 << 20) | (1 << 21);
 pub enum Error {
     UnsupportedMode,
     InvalidBudget,
+    InvalidTimeout,
     Busy,
     Timeout,
     Overrun,
@@ -137,7 +138,7 @@ fn validate_configuration(
         || (top >> 5) & 31 != 7
         || top & ((3 << 1) | (3 << 3) | (1 << 12)) != 0
         || fifo & ((0xf << 16) | (0xf << 12) | (3 << 10)) != 0
-        || interrupt != 0
+        || interrupt & !0x30 != 0
         || network & 1 != 0
         || rwot & 1 != 0
     {
@@ -153,7 +154,9 @@ impl Spi {
     /// # Safety
     /// Reserve controller, pins, CS routing and device mapping against Linux,
     /// other images and ISRs. Confirm inherited serial clock and pinmux. Disable
-    /// DMA/slave producers and interrupts; no stale RX/TX data may remain. After
+    /// DMA/slave producers and mask the dedicated board IRQ. SSINTEN RIM/TIM
+    /// have inverted polarity; their mask settings are accepted, not IRQ enables.
+    /// No stale RX/TX data may remain. After
     /// an active error, board must recover/quiesce before recreating the driver.
     pub unsafe fn inherited(regs: Registers, attempts: u32) -> Result<Self, Error> {
         if attempts == 0 {
@@ -244,6 +247,10 @@ impl embedded_hal::spi::SpiBus<u8> for Spi {
         result
     }
 }
+#[path = "spi_async.rs"]
+mod asynchronous;
+pub use asynchronous::{AsyncSpi, IrqState, SpiIrq};
+
 #[cfg(test)]
 mod tests {
     use super::*;
