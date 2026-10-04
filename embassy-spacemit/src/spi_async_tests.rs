@@ -367,3 +367,76 @@ fn public_bus_trait_and_irq_pair_use_native_fifo_and_local_lifetime() {
     irq.on_interrupt();
     assert_eq!(words, before);
 }
+
+#[test]
+fn reentrant_waker_drop_on_replace_ready_error_and_cancel() {
+    use std::rc::Rc;
+    for outcome in 0..4 {
+        let s = Rc::new(shared(false, &[]));
+        inspect(&s, |s| {
+            s.io.status = 0;
+        });
+        let transaction = Transfer::begin(&s, None).unwrap();
+        let nested = s.clone();
+        let (w, _guard) = crate::async_test::reentrant(move || {
+            let wake = inspect(&nested, State::interrupt);
+            if let Some(wake) = wake {
+                wake.wake();
+            }
+        });
+        let mut wait = Wait {
+            shared: &s,
+            bit: RX_DATA,
+            deadline: None,
+        };
+        assert!(
+            Pin::new(&mut wait)
+                .poll(&mut Context::from_waker(&w))
+                .is_pending()
+        );
+        drop(w);
+        if outcome != 3 {
+            let status = match outcome {
+                1 => RX_DATA,
+                2 => 1 << 20,
+                _ => 0,
+            };
+            inspect(&s, |s| {
+                s.io.status = status;
+            });
+            let result = Pin::new(&mut wait).poll(&mut Context::from_waker(Waker::noop()));
+            assert_eq!(result.is_ready(), outcome != 0);
+        }
+        drop(transaction);
+        inspect(&s, |s| assert!(s.waker.is_none()));
+        irq(&s, 0);
+    }
+}
+#[test]
+fn reentrant_teardown_clears_hardware_before_late_irq() {
+    use std::rc::Rc;
+    let words = Box::leak(Box::new([0u32; 0x100 / 4]));
+    words[0] = 1 | (7 << 5);
+    let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
+    let storage = Box::leak(Box::new(IrqState::new()));
+    let (bus, irq) = unsafe {
+        Spi::inherited(regs, 8)
+            .unwrap()
+            .into_async(storage, Duration::from_secs(1))
+    }
+    .unwrap();
+    let irq = Rc::new(irq);
+    let nested = irq.clone();
+    let (w, _guard) = crate::async_test::reentrant(move || nested.on_interrupt());
+    critical_section::with(|cs| {
+        bus.state
+            .inner
+            .borrow(cs)
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .waker = Some(w)
+    });
+    drop(bus);
+    irq.on_interrupt();
+}

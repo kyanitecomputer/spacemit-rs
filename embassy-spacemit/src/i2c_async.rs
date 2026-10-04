@@ -77,15 +77,15 @@ impl<I: AsyncIo> State<I> {
         self.mask();
         self.waker.take()
     }
-    fn cancel(&mut self) {
+    fn cancel(&mut self) -> Option<Waker> {
         // Cancellation is NOT bus recovery. No forced STOP after arbitration,
         // reset, GPIO pulses or replay of a possibly completed byte command.
         self.hold = 0;
         self.mask();
-        self.waker = None;
         if self.dirty {
             self.poisoned = true;
         }
+        self.waker.take()
     }
     fn issue(&mut self, byte: Option<u8>, command: u32, ready: u32) -> Result<(), Error> {
         self.capture(); // Also observe errors that arrived while IRQs were masked.
@@ -195,14 +195,11 @@ impl I2c {
             return Err(Error::UnsupportedMode);
         }
         let control = inherited_control(raw)?;
-        // K3 publishes a separate CURSRC_FIX_BYPASS policy bit. Do not drop it.
-        #[cfg(not(feature = "k1-rcpu"))]
-        let control = control | (raw & (1 << 17));
         if self.master.io.status() & BUSY != 0 {
             return Err(Error::Busy);
         }
-        critical_section::with(|cs| {
-            *state.inner.borrow(cs).borrow_mut() = Some(State {
+        drop(critical_section::with(|cs| {
+            state.inner.borrow(cs).borrow_mut().replace(State {
                 io: self.master.io,
                 control,
                 hold: 0,
@@ -212,7 +209,7 @@ impl I2c {
                 dirty: false,
                 poisoned: false,
             })
-        });
+        }));
         Ok((
             AsyncI2c {
                 state,
@@ -255,13 +252,11 @@ impl AsyncI2c<'_> {
 }
 impl Drop for AsyncI2c<'_> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            let mut storage = self.state.inner.borrow(cs).borrow_mut();
-            if let Some(state) = storage.as_mut() {
-                state.cancel();
-            }
-            *storage = None;
-        });
+        drop(critical_section::with(|cs| {
+            let mut removed = self.state.inner.borrow(cs).borrow_mut().take();
+            let wake = removed.as_mut().and_then(State::cancel);
+            (removed, wake)
+        }));
     }
 }
 async fn run_with_deadline<I: AsyncIo>(
@@ -274,7 +269,9 @@ async fn run_with_deadline<I: AsyncIo>(
         Err(_) => {
             // Disarm before returning timeout, even if the completed wrapper
             // retains its inner future until the caller drops it.
-            critical_section::with(|cs| shared.borrow(cs).borrow_mut().as_mut().unwrap().cancel());
+            drop(critical_section::with(|cs| {
+                shared.borrow(cs).borrow_mut().as_mut().unwrap().cancel()
+            }));
             Err(Error::Timeout)
         }
     }
@@ -349,6 +346,7 @@ impl<'a, I: AsyncIo> Transaction<'a, I> {
         });
         loop {
             check_deadline(self.deadline)?;
+            let mut completed = None;
             let done = critical_section::with(|cs| {
                 let mut storage = self.shared.borrow(cs).borrow_mut();
                 let state = storage.as_mut().unwrap();
@@ -361,9 +359,11 @@ impl<'a, I: AsyncIo> Transaction<'a, I> {
                 }
                 state.dirty = false;
                 state.pending = 0;
-                state.waker = None;
+                completed = state.waker.take();
                 Ok(true)
-            })?;
+            });
+            drop(completed);
+            let done = done?;
             if done {
                 return Ok(());
             }
@@ -374,11 +374,13 @@ impl<'a, I: AsyncIo> Transaction<'a, I> {
 }
 impl<I: AsyncIo> Drop for Transaction<'_, I> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            if let Some(s) = self.shared.borrow(cs).borrow_mut().as_mut() {
-                s.cancel();
-            }
-        });
+        drop(critical_section::with(|cs| {
+            self.shared
+                .borrow(cs)
+                .borrow_mut()
+                .as_mut()
+                .and_then(State::cancel)
+        }));
     }
 }
 struct Wait<'a, I> {
@@ -393,20 +395,23 @@ impl<I: AsyncIo> Future for Wait<'_, I> {
         if let Err(e) = check_deadline(self.deadline) {
             return Poll::Ready(Err(e));
         }
+        let mut incoming = Some(cx.waker().clone());
+        let mut displaced = None;
+        let mut completed = None;
         let result = critical_section::with(|cs| {
             let mut storage = self.shared.borrow(cs).borrow_mut();
             let state = storage.as_mut().unwrap();
-            state.waker = Some(cx.waker().clone());
+            displaced = state.waker.replace(incoming.take().unwrap());
             state.capture();
             if let Some(error) = state.error(self.transmitting) {
                 state.mask();
-                state.waker = None;
+                completed = state.waker.take();
                 return Poll::Ready(Err(error));
             }
             if state.pending & self.ready != 0 {
                 state.pending &= !(self.ready | if self.transmitting { ACK_NAK } else { 0 });
                 state.mask();
-                state.waker = None;
+                completed = state.waker.take();
                 Poll::Ready(Ok(()))
             } else {
                 // Issue() already armed before TB. Only rearm here after an ISR
@@ -418,6 +423,7 @@ impl<I: AsyncIo> Future for Wait<'_, I> {
                 Poll::Pending
             }
         });
+        drop((incoming, displaced, completed));
         let recheck = result.is_pending()
             && critical_section::with(|cs| {
                 self.shared.borrow(cs).borrow().as_ref().unwrap().pending & (self.ready | ERRORS)
@@ -463,6 +469,13 @@ async fn transfer<I: AsyncIo>(
     validate(address, ops)?;
     if ops.is_empty() {
         return Ok(());
+    }
+    if address == 0
+        && critical_section::with(|cs| {
+            shared.borrow(cs).borrow().as_ref().unwrap().control & (1 << 21) == 0
+        })
+    {
+        return Err(Error::UnsupportedMode);
     }
     let transaction = Transaction::begin(shared, deadline)?;
     let mut previous = None;

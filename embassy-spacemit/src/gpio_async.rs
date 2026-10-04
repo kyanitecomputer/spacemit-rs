@@ -71,12 +71,12 @@ impl<H: EdgeIo> State<H> {
             waker: None,
         }
     }
-    fn cancel(&mut self) {
+    fn cancel(&mut self) -> Option<Waker> {
         if let Some(hw) = self.hw.take() {
             hw.disarm();
         }
         self.fired = false;
-        self.waker = None;
+        self.waker.take()
     }
     fn interrupt(&mut self) -> Option<Waker> {
         if let Some(hw) = self.hw
@@ -154,7 +154,9 @@ impl<'d> AsyncGpio<'d> {
 }
 impl Drop for AsyncGpio<'_> {
     fn drop(&mut self) {
-        critical_section::with(|cs| self.state.inner.borrow(cs).borrow_mut().cancel());
+        drop(critical_section::with(|cs| {
+            self.state.inner.borrow(cs).borrow_mut().cancel()
+        }));
     }
 }
 impl GpioIrq<'_> {
@@ -201,32 +203,38 @@ struct Wait<'a, H: EdgeIo> {
 impl<H: EdgeIo> Future for Wait<'_, H> {
     type Output = ();
     fn poll(mut self: FuturePin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        critical_section::with(|cs| {
+        let mut incoming = Some(cx.waker().clone());
+        let mut displaced = None;
+        let mut completed = None;
+        let result = critical_section::with(|cs| {
             let mut state = self.state.borrow(cs).borrow_mut();
+            if !self.started && self.condition.level() == Some(self.hw.high()) {
+                return Poll::Ready(());
+            }
+            displaced = state.waker.replace(incoming.take().unwrap());
             if !self.started {
-                if self.condition.level() == Some(self.hw.high()) {
-                    return Poll::Ready(());
-                }
                 self.started = true;
                 state.fired = false;
                 state.hw = Some(self.hw);
-                state.waker = Some(cx.waker().clone()); // Register before clearing/arming, under the ISR lock.
                 self.hw.arm(self.condition.edges());
             }
             if state.fired || self.condition.level() == Some(self.hw.high()) {
-                state.cancel();
+                completed = state.cancel();
                 Poll::Ready(())
             } else {
-                state.waker = Some(cx.waker().clone());
                 Poll::Pending
             }
-        })
+        });
+        drop((incoming, displaced, completed)); // Waker callbacks may reenter the IRQ.
+        result
     }
 }
 impl<H: EdgeIo> Drop for Wait<'_, H> {
     fn drop(&mut self) {
         if self.started {
-            critical_section::with(|cs| self.state.borrow(cs).borrow_mut().cancel());
+            drop(critical_section::with(|cs| {
+                self.state.borrow(cs).borrow_mut().cancel()
+            }));
         }
     }
 }
@@ -414,5 +422,62 @@ mod tests {
                 .poll(&mut Context::from_waker(&second))
                 .is_ready()
         );
+    }
+    #[test]
+    fn reentrant_waker_drop_on_replace_ready_cancel_and_teardown() {
+        use std::{boxed::Box, rc::Rc};
+        for outcome in 0..3 {
+            let model = Box::leak(Box::new(model(false, false)));
+            let state = Rc::new(Mutex::new(RefCell::new(State::new())));
+            let nested = state.clone();
+            let (w, _guard) = crate::async_test::reentrant(move || {
+                let wake = critical_section::with(|cs| nested.borrow(cs).borrow_mut().interrupt());
+                if let Some(wake) = wake {
+                    wake.wake();
+                }
+            });
+            let mut wait = Wait {
+                state: &state,
+                hw: Io(model),
+                condition: Condition::High,
+                started: false,
+            };
+            assert!(
+                FuturePin::new(&mut wait)
+                    .poll(&mut Context::from_waker(&w))
+                    .is_pending()
+            );
+            drop(w); // State now owns the final Arc: replacement really runs Drop.
+            if outcome == 0 {
+                assert!(
+                    FuturePin::new(&mut wait)
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+            } else if outcome == 1 {
+                model.high.set(true);
+                assert!(
+                    FuturePin::new(&mut wait)
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_ready()
+                );
+            }
+            drop(wait);
+            assert!(critical_section::with(|cs| state
+                .borrow(cs)
+                .borrow()
+                .waker
+                .is_none()));
+        }
+        let words = Box::leak(Box::new([0u32; 128]));
+        let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
+        let storage = Box::leak(Box::new(IrqState::new()));
+        let (gpio, irq) = unsafe { Gpio::new(regs).into_async(storage) };
+        let irq = Rc::new(irq);
+        let nested = irq.clone();
+        let (w, _guard) = crate::async_test::reentrant(move || nested.on_interrupt());
+        critical_section::with(|cs| gpio.state.inner.borrow(cs).borrow_mut().waker = Some(w));
+        drop(gpio);
+        irq.on_interrupt(); // Hardware-bearing state is already gone.
     }
 }

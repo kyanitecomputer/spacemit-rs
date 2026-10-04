@@ -23,6 +23,29 @@ elf = load("validate-elf")
 fit = load("package-fit")
 preflight = load("preflight")
 oracle = load("check-c-oracle")
+audit = load("audit-target")
+
+
+class EmittedFrames(unittest.TestCase):
+    def test_actual_frames_and_mutated_instructions(self):
+        for image, word, symbol in [("k1", 4, "irq_entry"), ("k3-1", 8, "trap_entry")]:
+            path = ROOT / "target/integration" / f"{image}-release.elf"
+            dis = audit.llvm("llvm-objdump", "-d", "--no-show-raw-insn", path)
+            instructions = audit.frame_instructions(dis, symbol)
+            self.assertEqual(audit.audit_frame(instructions, word, word == 4), 72 * word)
+            store = "sw" if word == 4 else "sd"
+            fpstore = "fsw" if word == 4 else "fsd"
+            # Mutate actual compiler/assembler output, not a matching hand-built frame.
+            missing_ra = [i for i in instructions if i != (store, f"ra, {9 * word:#x}(sp)")]
+            with self.assertRaisesRegex(ValueError, "GPR save mismatch"):
+                audit.audit_frame(missing_ra, word, word == 4)
+            wrong_width = [("sw" if op == "fsw" else "sd", args) if op == fpstore
+                           else (op, args) for op, args in instructions]
+            with self.assertRaisesRegex(ValueError, "FP save"):
+                audit.audit_frame(wrong_width, word, word == 4)
+            enable_mie = [("csrsi", "mstatus, 0x8"), *instructions]
+            with self.assertRaisesRegex(ValueError, "enables interrupts"):
+                audit.audit_frame(enable_mie, word, word == 4)
 
 
 class OracleResults(unittest.TestCase):

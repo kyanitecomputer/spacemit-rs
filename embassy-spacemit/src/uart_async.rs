@@ -11,7 +11,8 @@ use critical_section::Mutex;
 const RX: u32 = 1;
 const TX: u32 = 2;
 const LINE: u32 = 4;
-const OWNED: u32 = RX | TX | LINE;
+const TIMEOUT: u32 = 1 << 4;
+const OWNED: u32 = RX | TX | LINE | TIMEOUT;
 trait Io: Unpin {
     fn status(&mut self) -> u32;
     fn receive(&mut self) -> u8;
@@ -39,9 +40,9 @@ struct State<I> {
     waker: Option<Waker>,
 }
 impl<I: Io> State<I> {
-    fn cancel(&mut self) {
+    fn cancel(&mut self) -> Option<Waker> {
         self.io.interrupts(0);
-        self.waker = None;
+        self.waker.take()
     }
     fn interrupt(&mut self) -> Option<Waker> {
         self.io.interrupts(0); // No status/FIFO reads, no open-ended drain, no THRE storm.
@@ -103,12 +104,12 @@ impl Uart {
         if self.regs.ier().read() != 0x40 {
             return Err(UartError::UnsupportedMode);
         }
-        critical_section::with(|cs| {
-            *state.inner.borrow(cs).borrow_mut() = Some(State {
+        drop(critical_section::with(|cs| {
+            state.inner.borrow(cs).borrow_mut().replace(State {
                 io: PacIo(self.regs),
                 waker: None,
             })
-        });
+        }));
         Ok((
             AsyncUart { uart: self, state },
             UartIrq {
@@ -135,13 +136,11 @@ impl UartIrq<'_> {
 }
 impl Drop for AsyncUart<'_> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            let mut state = self.state.inner.borrow(cs).borrow_mut();
-            if let Some(state) = state.as_mut() {
-                state.cancel();
-            }
-            *state = None;
-        });
+        drop(critical_section::with(|cs| {
+            let mut removed = self.state.inner.borrow(cs).borrow_mut().take();
+            let wake = removed.as_mut().and_then(State::cancel);
+            (removed, wake)
+        }));
     }
 }
 #[derive(Clone, Copy)]
@@ -156,13 +155,16 @@ struct ByteWait<'a, I: Io> {
 impl<I: Io> Future for ByteWait<'_, I> {
     type Output = Result<u8, UartError>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        critical_section::with(|cs| {
+        let mut incoming = Some(cx.waker().clone());
+        let mut displaced = None;
+        let mut completed = None;
+        let result = critical_section::with(|cs| {
             let mut storage = self.state.borrow(cs).borrow_mut();
             let state = storage.as_mut().expect("live driver owns its state");
-            state.waker = Some(cx.waker().clone());
+            displaced = state.waker.replace(incoming.take().unwrap());
             state.io.interrupts(
                 LINE | match self.operation {
-                    Operation::Read => RX,
+                    Operation::Read => RX | TIMEOUT,
                     Operation::Write(_) => TX,
                 },
             );
@@ -170,7 +172,7 @@ impl<I: Io> Future for ByteWait<'_, I> {
             // this read remains latched/interrupting after the critical section.
             let status = state.io.status();
             if let Err(error) = check_line_status(status) {
-                state.cancel();
+                completed = state.cancel();
                 return Poll::Ready(Err(error));
             }
             let bit = match self.operation {
@@ -187,18 +189,22 @@ impl<I: Io> Future for ByteWait<'_, I> {
                     byte
                 }
             };
-            state.cancel();
+            completed = state.cancel();
             Poll::Ready(Ok(byte))
-        })
+        });
+        drop((incoming, displaced, completed));
+        result
     }
 }
 impl<I: Io> Drop for ByteWait<'_, I> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            if let Some(state) = self.state.borrow(cs).borrow_mut().as_mut() {
-                state.cancel();
-            }
-        });
+        drop(critical_section::with(|cs| {
+            self.state
+                .borrow(cs)
+                .borrow_mut()
+                .as_mut()
+                .and_then(State::cancel)
+        }));
     }
 }
 impl core::fmt::Display for UartError {
@@ -305,7 +311,7 @@ mod tests {
         let mut buffer = [0u8; 2];
         let mut read = std::boxed::Box::pin(uart.read(&mut buffer));
         assert!(read.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(words[1], 0x45);
+        assert_eq!(words[1], 0x55);
         drop(read);
         assert_eq!(buffer, [0, 0]);
         assert_eq!(words[1], 0x40);
@@ -358,7 +364,7 @@ mod tests {
         critical_section::with(|cs| {
             let mut state = state.borrow(cs).borrow_mut();
             let state = state.as_mut().unwrap();
-            assert_eq!(state.io.interrupts, RX | LINE);
+            assert_eq!(state.io.interrupts, RX | LINE | TIMEOUT);
             let wake = state.interrupt().unwrap();
             assert_eq!(
                 (state.io.reads, state.io.rx_count, state.io.interrupts),
@@ -463,5 +469,100 @@ mod tests {
             assert!(matches!(unsafe { uart.into_async(&mut state) }, Err(e) if e == error));
             assert_eq!(words, before);
         }
+    }
+    #[test]
+    fn below_threshold_timeout_wakes_without_destructive_isr_reads() {
+        let state = state(&[0, 1]); // Single byte, below inherited FIFO threshold.
+        let mut wait = ByteWait {
+            state: &state,
+            operation: Operation::Read,
+        };
+        let (w, count) = crate::async_test::waker();
+        assert!(
+            Pin::new(&mut wait)
+                .poll(&mut Context::from_waker(&w))
+                .is_pending()
+        );
+        let wake = critical_section::with(|cs| {
+            let mut storage = state.borrow(cs).borrow_mut();
+            let state = storage.as_mut().unwrap();
+            assert_ne!(
+                state.io.interrupts & (1 << 4),
+                0,
+                "character timeout must be enabled"
+            );
+            let wake = state.interrupt(); // Documented timeout event, not RX threshold.
+            assert_eq!(
+                (state.io.reads, state.io.rx_count, state.io.interrupts),
+                (1, 0, 0)
+            );
+            wake
+        })
+        .unwrap();
+        wake.wake();
+        assert_eq!(count.get(), 1);
+        assert_eq!(
+            Pin::new(&mut wait).poll(&mut Context::from_waker(&w)),
+            Poll::Ready(Ok(0xa5))
+        );
+    }
+    #[test]
+    fn reentrant_waker_drop_on_replace_ready_error_cancel_and_teardown() {
+        use std::{boxed::Box, rc::Rc};
+        for statuses in [&[0, 0][..], &[0, 1][..], &[0, 3][..], &[0][..]] {
+            let state = Rc::new(state(statuses));
+            let nested = state.clone();
+            let (w, _guard) = crate::async_test::reentrant(move || {
+                let wake = critical_section::with(|cs| {
+                    nested.borrow(cs).borrow_mut().as_mut().unwrap().interrupt()
+                });
+                if let Some(wake) = wake {
+                    wake.wake();
+                }
+            });
+            let mut wait = ByteWait {
+                state: &state,
+                operation: Operation::Read,
+            };
+            assert!(
+                Pin::new(&mut wait)
+                    .poll(&mut Context::from_waker(&w))
+                    .is_pending()
+            );
+            drop(w);
+            if statuses.len() == 2 {
+                let _ = Pin::new(&mut wait).poll(&mut Context::from_waker(Waker::noop()));
+            }
+            drop(wait);
+            assert!(critical_section::with(|cs| state
+                .borrow(cs)
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .waker
+                .is_none()));
+        }
+        let words = Box::leak(Box::new([0u32; 8]));
+        words[1] = 0x40;
+        words[3] = 3;
+        let storage = Box::leak(Box::new(UartIrqState::new()));
+        let (uart, irq) = unsafe {
+            Uart::inherited(UartToken::new(words.as_mut_ptr() as u64)).into_async(storage)
+        }
+        .unwrap();
+        let irq = Rc::new(irq);
+        let nested = irq.clone();
+        let (w, _guard) = crate::async_test::reentrant(move || nested.on_interrupt());
+        critical_section::with(|cs| {
+            uart.state
+                .inner
+                .borrow(cs)
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .waker = Some(w)
+        });
+        drop(uart);
+        irq.on_interrupt();
     }
 }

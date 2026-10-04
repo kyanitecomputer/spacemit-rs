@@ -206,7 +206,17 @@ spi_header = "bsp/spacemit/drivers/spi/k1x_spi.h"
 spi_header_sha256 = "c08ba6e393a6486fd146499373817a06ad256a6b7e9d57697e0824e94c0b32bb"
 checker = "tools/check-async-bus-oracle.py"
 numeric_encodings = 31
-notes = "Temporary compact numeric C enums/macros compile against actual Rust constants. Unsigned host BIT shim avoids signed BIT31 shift UB. No wholesale vendor source/prose is imported. IRQ protocol/deadline/cancellation tests are software models using actual Embassy timeout futures and native-counter RAM; no executed vendor-driver differential or physical bus/IRQ proof, and no new independent review. All existing package identities and the absent firmware board contract remain unchanged."
+notes = "Temporary compact numeric C enums/macros compile against actual Rust constants. Unsigned host BIT shim avoids signed BIT31 shift UB. No wholesale vendor source/prose is imported. IRQ protocol/deadline/cancellation tests are software models using actual Embassy timeout futures and native-counter RAM; no executed vendor-driver differential or physical bus/IRQ proof. Fresh independent HAL/source/callback review found six defects; fixes and targeted rechecks passed (docs/software-audit.md). All existing package identities and the absent firmware board contract remain unchanged."
+
+[[integration_input]]
+name = "Software-only HAL and emitted runtime audit"
+report = "docs/software-audit.md"
+checker = "tools/audit-target.py"
+review_baseline = "24bf658514ade955912d6e17d1eb09e7082cd661"
+hal_unit_cases = 250
+hal_compile_fail_runs = 21
+firmware_images = 6
+notes = "Two fresh HAL reviewers found six source/policy/timeout/callback defects; one writer fixed them and both targeted rechecks approved. Real safe Wake/destructor regressions and full consumer/application matrices pass. Checker audits emitted GPR/FP frames, CSR offsets/order and ELF/ABI/absent-contract gates. Bounded nonexecuted bus-poll/IRQ code-generation samples are not whole-program MMIO or stack bounds. No new PAC facts, dependency identities, physical contract or deployment authority."
 
 [[integration_input]]
 name = "Generated PAC provenance"

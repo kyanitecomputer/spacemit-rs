@@ -101,7 +101,7 @@ fn inherited_control(value: u32) -> Result<u32, Error> {
     }
     // Retain documented clock-mode/unit settings, not stale commands or IRQs.
     // Enable master-stop detection so STOP completion can be observed by polling.
-    Ok((value & ((1 << 8) | (1 << 13) | (1 << 14) | (1 << 16) | (1 << 21))) | STOPPED)
+    Ok((value & ((1 << 8) | (1 << 13) | (1 << 14) | (1 << 16) | (1 << 17) | (1 << 21))) | STOPPED)
 }
 impl<I: Io> Master<I> {
     fn wait(&mut self, remaining: &mut u32, ready: u32, transmitting: bool) -> Result<u32, Error> {
@@ -143,6 +143,9 @@ impl<I: Io> Master<I> {
             Operation::Write(v) => v.is_empty(),
         }) {
             return Err(Error::EmptyOperation);
+        }
+        if address == 0 && self.control & (1 << 21) == 0 {
+            return Err(Error::UnsupportedMode);
         }
         if self.attempts == 0 {
             return Err(Error::InvalidBudget);
@@ -384,5 +387,34 @@ mod tests {
             inherited_control((3 << 13) | (1 << 5)),
             Err(Error::UnsupportedMode)
         );
+    }
+    #[test]
+    fn bypass_and_general_call_policy_preserved_before_any_bus_access() {
+        let mut engine = master(&[0, TX_EMPTY, TX_EMPTY, STOPPED, 0]);
+        engine.control = inherited_control((3 << 13) | (1 << 17) | (1 << 21)).unwrap();
+        engine.transfer(0, &mut [Operation::Write(&[7])]).unwrap();
+        assert!(
+            engine
+                .io
+                .commands
+                .iter()
+                .all(|v| v & ((1 << 17) | (1 << 21)) == (1 << 17) | (1 << 21))
+        );
+        let mut engine = master(&[BUSY]);
+        assert_eq!(engine.transfer(0, &mut []), Ok(()));
+        assert_eq!(
+            engine.transfer(0, &mut [Operation::Write(&[7])]),
+            Err(Error::UnsupportedMode)
+        );
+        assert_eq!(engine.io.status.len(), 1); // Not even a status read.
+        assert!(
+            engine.io.commands.is_empty() && engine.io.tx.is_empty() && engine.io.acks.is_empty()
+        );
+        assert!(!engine.poisoned);
+        let mut words = [0u32; 0x100 / 4];
+        words[0] = (3 << 13) | (1 << 17);
+        let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
+        let bus = unsafe { I2c::inherited(regs, 8) }.unwrap();
+        assert_ne!(bus.master.control & (1 << 17), 0);
     }
 }

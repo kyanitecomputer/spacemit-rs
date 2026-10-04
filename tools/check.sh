@@ -18,6 +18,7 @@ python3 tools/check-async-bus-oracle.py "$research/esos-full"
 # Generator checks its pinned C inputs, compiles fixtures from actual C layouts.
 python3 spacemit-ipc/tests/generate_fixtures.py "$research/esos-full"
 bash tools/build-firmware.sh
+python3 tools/audit-target.py
 if command -v mkimage >/dev/null && command -v dtc >/dev/null; then
     python3 tools/test_tools.py
 else

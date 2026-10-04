@@ -21,7 +21,7 @@ readiness. Do not deploy the software FIT fixtures.**
 | [RPMI](spacemit-rpmi/README.md) | Bounded volatile queues and native service wire behavior; physical services default unsupported |
 | [Firmware](firmware/README.md) | Actual linked K1, K3 core1 and experimental core0; shared service-loop host simulator, real IRQ/mailbox callbacks and local critical sections |
 | [Applications](../mcu-runtime/app-coprocessor/spacemit/README.md) | Standalone `mcu-runtime` package reusing the canonical entry and deployment gate; three independent debug/release images |
-| [Tools](tools/README.md) | ELF entry/segments/resource gates, reproducible unmodified-C Base oracle, non-deployable FIT structural tests, fail-closed input preflight |
+| [Tools](tools/README.md) | ELF entry/segments/resource and emitted trap-frame gates, reproducible unmodified-C Base oracle, non-deployable FIT structural tests, fail-closed input preflight |
 
 The deployment direction is **vendor K3 core0 plus Rust core1**, not management
 replacement. Native core0 is experimental, Base-only and **never writes
@@ -45,9 +45,11 @@ register views,13,497 reused/compressed field definitions and499
 address/view instances. These are definition counts, not unique silicon words.
 All 1,771 register-oriented corpus candidates are accounted, with exact source
 gaps and uninstantiated portable GPU variants retained rather than guessed.
-Prior corpus source/API reviews are retained; subsequent pinmux/async increments
-have parent source/numeric-C/PDF cross-checks and complete software gates, not a fresh
-independent review or hardware proof. Hardware testing is
+Prior corpus source/API reviews are retained. Fresh independent review of the
+recent async HAL, callback/ownership paths and K3 pinmux subset found six defects;
+all were fixed and both reviewers' targeted rechecks approved. See
+[software-audit.md](docs/software-audit.md) for scope and emitted-code evidence,
+not physical proof or a whole-project audit. Hardware testing is
 deferred and is not a PAC generation/delivery prerequisite.
 
 ## Reproduce without hardware
@@ -63,7 +65,7 @@ bash tools/check.sh /tmp/spacemit-research
 nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 ```
 
-See `tools/README.md` for individual commands. The HAL matrix passes207 unit
+See `tools/README.md` for individual commands. The HAL matrix passes250 unit
 tests across no-chip/K1/K3-0/K3-1 plus21 compile-fail capability/lifetime runs (seven per chip),
 strict Clippy, RV32/RV64 builds and eight rejection cases. The separate
 `mcu-runtime/app-coprocessor/spacemit/check.sh` validates its application package

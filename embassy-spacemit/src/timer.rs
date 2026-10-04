@@ -1,10 +1,8 @@
 //! Absolute-deadline time queue using the selected core's native frequency.
 //! No periodic tick and no allocator. The queue supports eight distinct wakers;
-//! on overflow Embassy wakes an evicted waiter to retry, never silently drops it.
+//! on overflow the driver wakes an evicted waiter to retry, never silently drops it.
 #[cfg(any(test, feature = "time-driver"))]
 use core::task::Waker;
-#[cfg(any(test, feature = "time-driver"))]
-use embassy_time_queue_utils::queue_generic::ConstGenericQueue;
 
 /// 131072 Hz on N308, 24 MHz on RT24; no-chip builds use Embassy's default.
 pub const TICK_HZ: u64 = embassy_time_driver::TICK_HZ;
@@ -19,28 +17,96 @@ pub(crate) trait AlarmClock {
     fn set_compare(&self, deadline: u64);
 }
 
+// Queue operations move owned wakers only. The caller must dispatch returned
+// callbacks after releasing its RefCell borrow, including duplicate drops.
+#[cfg(any(test, feature = "time-driver"))]
+struct Alarm {
+    at: u64,
+    waker: Waker,
+}
+#[cfg(any(test, feature = "time-driver"))]
+pub(crate) struct Dispatch {
+    wake: [Option<Waker>; 9], // At most one eviction plus eight expirations.
+    unused: Option<Waker>,
+}
+#[cfg(any(test, feature = "time-driver"))]
+impl Dispatch {
+    fn new() -> Self {
+        Self {
+            wake: [const { None }; 9],
+            unused: None,
+        }
+    }
+    fn push(&mut self, waker: Waker) {
+        *self
+            .wake
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .expect("bounded dispatch") = Some(waker);
+    }
+    pub fn dispatch(self) {
+        for waker in self.wake.into_iter().flatten() {
+            waker.wake();
+        }
+        drop(self.unused);
+    }
+}
 #[cfg(any(test, feature = "time-driver"))]
 pub(crate) struct AlarmQueue {
-    queue: ConstGenericQueue<8>,
+    queue: [Option<Alarm>; 8],
 }
 #[cfg(any(test, feature = "time-driver"))]
 impl AlarmQueue {
     pub const fn new() -> Self {
         Self {
-            queue: ConstGenericQueue::new(),
+            queue: [const { None }; 8],
         }
     }
-    pub fn schedule(&mut self, clock: &impl AlarmClock, at: u64, waker: &Waker) {
-        if self.queue.schedule_wake(at, waker) {
-            self.service(clock);
+    fn insert(&mut self, at: u64, waker: Waker) -> Dispatch {
+        let mut dispatch = Dispatch::new();
+        if let Some(alarm) = self
+            .queue
+            .iter_mut()
+            .flatten()
+            .find(|a| a.waker.will_wake(&waker))
+        {
+            alarm.at = alarm.at.min(at);
+            dispatch.unused = Some(waker);
+        } else {
+            // Match the former queue's last-slot eviction policy on overflow.
+            let slot = self.queue.iter().position(Option::is_none).unwrap_or(7);
+            if let Some(evicted) = self.queue[slot].take() {
+                dispatch.push(evicted.waker);
+            }
+            self.queue[slot] = Some(Alarm { at, waker });
         }
+        dispatch
     }
-    pub fn service(&mut self, clock: &impl AlarmClock) {
+    pub fn schedule(&mut self, clock: &impl AlarmClock, at: u64, waker: Waker) -> Dispatch {
+        let mut dispatch = self.insert(at, waker);
+        self.service_into(clock, &mut dispatch);
+        dispatch
+    }
+    pub fn service(&mut self, clock: &impl AlarmClock) -> Dispatch {
+        let mut dispatch = Dispatch::new();
+        self.service_into(clock, &mut dispatch);
+        dispatch
+    }
+    fn service_into(&mut self, clock: &impl AlarmClock, dispatch: &mut Dispatch) {
         loop {
-            let next = self.queue.next_expiration(clock.now());
+            let now = clock.now();
+            let mut next = u64::MAX;
+            for slot in &mut self.queue {
+                if let Some(alarm) = slot.as_ref() {
+                    if alarm.at <= now {
+                        dispatch.push(slot.take().unwrap().waker);
+                    } else {
+                        next = next.min(alarm.at);
+                    }
+                }
+            }
             clock.set_compare(next);
-            // Recheck after the write: an IRQ can become pending while the
-            // caller holds its critical section. Expire instead of losing it.
+            // Recheck after the write: expire alarms that raced compare setup.
             if next == u64::MAX || next > clock.now() {
                 return;
             }
@@ -125,19 +191,19 @@ mod tests {
         let mut q = AlarmQueue::new();
         let (a, wa) = waiter();
         let (b, wb) = waiter();
-        q.schedule(&clock, 300, &wa);
-        q.schedule(&clock, 200, &wb);
+        q.schedule(&clock, 300, wa.clone()).dispatch();
+        q.schedule(&clock, 200, wb.clone()).dispatch();
         assert_eq!(clock.compare.get(), 200);
         clock.time.set(199);
-        q.service(&clock);
+        q.service(&clock).dispatch();
         assert_eq!(b.0.load(Ordering::SeqCst), 0);
         clock.time.set(200);
-        q.service(&clock);
+        q.service(&clock).dispatch();
         assert_eq!(b.0.load(Ordering::SeqCst), 1);
         assert_eq!(a.0.load(Ordering::SeqCst), 0);
         assert_eq!(clock.compare.get(), 300);
         clock.time.set(300);
-        q.service(&clock);
+        q.service(&clock).dispatch();
         assert_eq!(a.0.load(Ordering::SeqCst), 1);
         assert_eq!(clock.compare.get(), u64::MAX);
     }
@@ -147,7 +213,7 @@ mod tests {
         clock.advance_on_write.set(true);
         let mut q = AlarmQueue::new();
         let (count, w) = waiter();
-        q.schedule(&clock, 10, &w);
+        q.schedule(&clock, 10, w.clone()).dispatch();
         assert_eq!(count.0.load(Ordering::SeqCst), 1);
         assert_eq!(clock.compare.get(), u64::MAX);
     }
@@ -156,12 +222,12 @@ mod tests {
         let clock = Clock::new(10);
         let mut q = AlarmQueue::new();
         let (c, w) = waiter();
-        q.schedule(&clock, 40, &w);
-        q.schedule(&clock, 50, &w);
+        q.schedule(&clock, 40, w.clone()).dispatch();
+        q.schedule(&clock, 50, w.clone()).dispatch();
         assert_eq!(clock.compare.get(), 40);
-        q.schedule(&clock, 30, &w);
+        q.schedule(&clock, 30, w.clone()).dispatch();
         assert_eq!(clock.compare.get(), 30);
-        q.schedule(&clock, 9, &w);
+        q.schedule(&clock, 9, w.clone()).dispatch();
         assert_eq!(c.0.load(Ordering::SeqCst), 1);
     }
     #[test]
@@ -170,7 +236,7 @@ mod tests {
         let mut q = AlarmQueue::new();
         let waiters: Vec<_> = (0..9).map(|_| waiter()).collect();
         for (_, w) in &waiters {
-            q.schedule(&clock, 100, w);
+            q.schedule(&clock, 100, w.clone()).dispatch();
         }
         assert_eq!(
             waiters
@@ -180,7 +246,7 @@ mod tests {
             1
         );
         clock.time.set(100);
-        q.service(&clock);
+        q.service(&clock).dispatch();
         assert_eq!(
             waiters
                 .iter()
@@ -188,6 +254,46 @@ mod tests {
                 .sum::<usize>(),
             9
         );
+    }
+    #[test]
+    fn compare_race_and_preinit_service_dispatch_reentrant_callbacks_after_borrow() {
+        use std::rc::Rc;
+        for preinit in [false, true] {
+            let clock = Rc::new(Clock::new(if preinit { 10 } else { 0 }));
+            let queue = Rc::new(core::cell::RefCell::new(AlarmQueue::new()));
+            let nested_clock = clock.clone();
+            let nested_queue = queue.clone();
+            let (nested, count) = crate::async_test::waker();
+            let (w, _guard) = crate::async_test::reentrant(move || {
+                let now = nested_clock.now();
+                let dispatch =
+                    nested_queue
+                        .borrow_mut()
+                        .schedule(&*nested_clock, now + 10, nested.clone());
+                dispatch.dispatch();
+            });
+            if preinit {
+                let dispatch = queue.borrow_mut().insert(1, w);
+                dispatch.dispatch();
+                let dispatch = queue.borrow_mut().service(&*clock);
+                dispatch.dispatch();
+            } else {
+                clock.advance_on_write.set(true);
+                let dispatch = queue.borrow_mut().schedule(&*clock, 1, w);
+                dispatch.dispatch();
+            }
+            assert_eq!(count.get(), 0);
+            let expected = clock.now() + 10;
+            assert_eq!(
+                clock.compare.get(),
+                expected,
+                "nested compare must not be overwritten"
+            );
+            clock.time.set(expected);
+            let dispatch = queue.borrow_mut().service(&*clock);
+            dispatch.dispatch();
+            assert_eq!(count.get(), 1);
+        }
     }
     #[test]
     fn rv32_rollover_retries_and_compare_write_order_is_safe() {
@@ -282,17 +388,18 @@ mod hardware {
             })
         }
         fn schedule_wake(&self, at: u64, waker: &Waker) {
-            critical_section::with(|cs| {
+            let incoming = waker.clone(); // RawWaker clone can reenter the driver.
+            let dispatch = critical_section::with(|cs| {
                 let mut state = self.state.borrow(cs).borrow_mut();
                 let State { clock, queue } = &mut *state;
                 if let Some(clock) = clock {
-                    queue.schedule(clock, at, waker);
+                    queue.schedule(clock, at, incoming)
                 } else {
-                    // Preserve pre-init scheduling, rather than touch unmapped
-                    // MMIO. init() services this queue once the clock is valid.
-                    queue.queue.schedule_wake(at, waker);
+                    // Preserve pre-init scheduling without touching unmapped MMIO.
+                    queue.insert(at, incoming)
                 }
             });
+            dispatch.dispatch();
         }
     }
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,17 +427,19 @@ mod hardware {
         };
         #[cfg(not(feature = "k1-rcpu"))]
         let regs = unsafe { Registers::from_ptr(pac::chip::CLINT_BASE as *mut ()) };
-        critical_section::with(|cs| {
+        let dispatch = critical_section::with(|cs| {
             let mut state = DRIVER.state.borrow(cs).borrow_mut();
             if state.clock.is_some() {
                 return Err(TimerInitError::AlreadyInitialized);
             }
-            let clock = Clock(regs);
+            state.clock = Some(Clock(regs)); // Publish clock before reentrant callbacks.
+            let State { clock, queue } = &mut *state;
+            let clock = clock.as_ref().unwrap();
             clock.set_compare(u64::MAX);
-            state.queue.service(&clock);
-            state.clock = Some(clock);
-            Ok(())
-        })
+            Ok(queue.service(clock))
+        })?;
+        dispatch.dispatch();
+        Ok(())
     }
     // Exercise real Embassy deadlines with the native PAC clock backed by RAM.
     // Tests alone may substitute this clock; production still requires init().
@@ -361,9 +470,12 @@ mod hardware {
         struct Restore(Option<State>);
         impl Drop for Restore {
             fn drop(&mut self) {
-                critical_section::with(|cs| {
-                    *DRIVER.state.borrow(cs).borrow_mut() = self.0.take().unwrap()
-                });
+                drop(critical_section::with(|cs| {
+                    core::mem::replace(
+                        &mut *DRIVER.state.borrow(cs).borrow_mut(),
+                        self.0.take().unwrap(),
+                    )
+                }));
             }
         }
         let _restore = Restore(Some(saved)); // Also restore before RAM is freed on panic.
@@ -374,16 +486,112 @@ mod hardware {
             on_interrupt();
         });
     }
+
+    #[cfg(test)]
+    #[test]
+    fn real_wake_and_drop_reenter_now_and_schedule_without_losing_nested_alarm() {
+        with_test_clock(|advance| {
+            let (nested, count) = crate::async_test::waker();
+            let (w, _guard) = crate::async_test::reentrant(move || {
+                let now = embassy_time::Instant::now().as_ticks();
+                embassy_time_driver::schedule_wake(now + 10, &nested);
+            });
+            embassy_time_driver::schedule_wake(1, &w);
+            drop(w);
+            advance(1);
+            advance(10);
+            assert_eq!(count.get(), 0);
+            advance(11);
+            assert_eq!(count.get(), 1);
+        });
+    }
+    #[cfg(test)]
+    #[test]
+    fn overflow_and_preinit_callbacks_reenter_local_driver() {
+        use std::{rc::Rc, vec::Vec};
+        for initialized in [false, true] {
+            // No MMIO for pre-init. For initialized overflow use real RAM clock.
+            let words = std::vec![0u64; 0xc000 / 8].into_boxed_slice();
+            let regs = unsafe { Registers::from_ptr(words.as_ptr().cast_mut().cast()) };
+            let driver = Rc::new(TimeDriver {
+                state: Mutex::new(RefCell::new(State {
+                    clock: initialized.then_some(Clock(regs)),
+                    queue: AlarmQueue::new(),
+                })),
+            });
+            let nested_driver = driver.clone();
+            let (nested, count) = crate::async_test::waker();
+            let (w, _guard) = crate::async_test::reentrant(move || {
+                let now = nested_driver.now();
+                nested_driver.schedule_wake(now + 10, &nested);
+            });
+            let waiters: Vec<_> = (0..8).map(|_| crate::async_test::waker()).collect();
+            for (w, _) in &waiters[..7] {
+                driver.schedule_wake(100, w);
+            }
+            driver.schedule_wake(1, &w);
+            drop(w);
+            driver.schedule_wake(100, &waiters[7].0);
+            assert_eq!(count.get(), 0);
+            assert!(critical_section::with(|cs| driver
+                .state
+                .borrow(cs)
+                .borrow()
+                .queue
+                .queue
+                .iter()
+                .flatten()
+                .any(|alarm| alarm.at == 10)));
+        }
+    }
+    #[cfg(test)]
+    #[test]
+    fn preinit_expiry_publishes_clock_before_reentrant_schedule() {
+        use std::rc::Rc;
+        let words = std::vec![core::cell::Cell::new(0u64); 0xc000 / 8].into_boxed_slice();
+        let regs = unsafe { Registers::from_ptr(words.as_ptr().cast_mut().cast()) };
+        let driver = Rc::new(TimeDriver {
+            state: Mutex::new(RefCell::new(State {
+                clock: None,
+                queue: AlarmQueue::new(),
+            })),
+        });
+        let nested_driver = driver.clone();
+        let (nested, count) = crate::async_test::waker();
+        let (w, _guard) = crate::async_test::reentrant(move || {
+            nested_driver.schedule_wake(nested_driver.now() + 10, &nested);
+        });
+        driver.schedule_wake(0, &w);
+        drop(w);
+        let dispatch = critical_section::with(|cs| {
+            let mut state = driver.state.borrow(cs).borrow_mut();
+            state.clock = Some(Clock(regs));
+            let State { clock, queue } = &mut *state;
+            queue.service(clock.as_ref().unwrap())
+        });
+        dispatch.dispatch();
+        assert_eq!(count.get(), 0);
+        assert!(critical_section::with(|cs| driver
+            .state
+            .borrow(cs)
+            .borrow()
+            .queue
+            .queue
+            .iter()
+            .flatten()
+            .any(|alarm| alarm.at == 10)));
+    }
     /// RT24 MachineTimer / N308 ECLIC IRQ7 trap hook. Timer deassertion is an
     /// absolute compare write; do not clear ECLIC IP for this level IRQ.
     pub fn on_interrupt() {
-        critical_section::with(|cs| {
+        let dispatch = critical_section::with(|cs| {
             let mut state = DRIVER.state.borrow(cs).borrow_mut();
             let State { clock, queue } = &mut *state;
-            if let Some(clock) = clock {
-                queue.service(clock);
-            }
+            clock.as_ref().map(|clock| queue.service(clock))
         });
+        if let Some(dispatch) = dispatch {
+            dispatch.dispatch();
+        }
     }
 }
 #[cfg(all(
@@ -439,12 +647,14 @@ mod embassy_future_tests {
             TestClock.now()
         }
         fn schedule_wake(&self, at: u64, waker: &Waker) {
+            let incoming = waker.clone();
             critical_section::with(|cs| {
                 self.queue
                     .borrow(cs)
                     .borrow_mut()
-                    .schedule(&TestClock, at, waker)
-            });
+                    .schedule(&TestClock, at, incoming)
+            })
+            .dispatch();
         }
     }
     struct Count(AtomicUsize);
@@ -468,7 +678,8 @@ mod embassy_future_tests {
                 .borrow(cs)
                 .borrow_mut()
                 .service(&TestClock)
-        });
+        })
+        .dispatch();
         assert_eq!(c.0.load(Ordering::SeqCst), 0);
         NOW.store(50, Ordering::SeqCst);
         critical_section::with(|cs| {
@@ -477,7 +688,8 @@ mod embassy_future_tests {
                 .borrow(cs)
                 .borrow_mut()
                 .service(&TestClock)
-        });
+        })
+        .dispatch();
         assert_eq!(c.0.load(Ordering::SeqCst), 1);
         assert_eq!(Pin::new(&mut future).poll(&mut cx), Poll::Ready(()));
         assert_eq!(COMPARE.load(Ordering::SeqCst), u64::MAX);

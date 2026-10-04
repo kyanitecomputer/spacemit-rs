@@ -64,7 +64,9 @@ not copied into this HAL (no bespoke register blocks or shared structs).
 6. Runtime's machine-timer hook (RT24) / non-vector IRQ7 hook (N308) calls
    **`timer::on_interrupt()`**. The driver wakes expired tasks, programs the
    earliest absolute deadline and rechecks time after each compare write to
-   close an expired-during-programming race. An empty queue programs `u64::MAX`.
+   close an expired-during-programming race. The bounded eight-waker queue moves
+   expired/evicted wakers out before invoking callbacks; nested `now()` or alarm
+   scheduling does not borrow an already-borrowed state. An empty queue programs `u64::MAX`.
    Never clear ECLIC pending for this level timer source. Runtime owns
    mtvec/mtvt/mtvt2 and exception handling, not this crate.
 7. K1: `Mailbox::new(p.mailbox)` (no per-channel enable register in this view).
@@ -156,8 +158,10 @@ It requires inherited IER=0x40/UUE and DLAB clear, rejecting other IRQ/DMA modes
 without changing clock, divisor, FIFO or pinmux. `embedded-io-async0.7` Read/Write
 return one byte per call: pending futures consume/send nothing and cancellation
 disables their IRQs. `read_exact`/`write_all` use the trait defaults and can have
-partial progress. The ISR **never reads LSR/RBR/IIR**; it masks RX/TX/line IRQs
-and wakes the task, preserving destructive error snapshots and FIFO bytes.
+partial progress. Reads enable RX/line and receiver-timeout (RTOIE[4]) IRQs so
+bytes below the inherited FIFO threshold can wake a waiting reader. The ISR
+**never reads LSR/RBR/IIR**; it masks RX/TX/line/timeout IRQs and wakes the task,
+preserving destructive error snapshots and FIFO bytes.
 Tasks enable then recheck readiness under the ISR lock; spurious wakes rearm.
 UART-enable bit6 is retained. No DMA, hidden FIFO reset or continuous IRQ drain.
 
@@ -172,8 +176,10 @@ These APIs do **not** install ISR globals or choose ECLIC/PLIC source numbers.
 The board must route each dedicated IRQ to its handle **on the same hart**,
 service it before controller completion and keep local critical sections valid.
 Handles are not Clone/Send/Sync; state cannot be bound twice while a pair is
-alive. Drop cancels outstanding local state; late IRQs cannot dereference a
-dropped driver's registers. Async tests exercise latched pulses, waker
+alive. Incoming wakers are cloned before state borrows; displaced/completed
+wakers are destroyed outside borrows in GPIO/UART/I2C/SPI, including cancellation
+and teardown. Drop cancels outstanding local state; late IRQs cannot dereference
+a dropped driver's registers. Async tests exercise latched pulses, waker
 replacement, enable/recheck races, spurious IRQs, cancellation, line errors,
 backpressure and public traits against scripted models/RAM, not physical buses.
 I²C/SPI retain polling APIs and additionally provide the IRQ-backed bus APIs below.
@@ -201,7 +207,10 @@ inherited watchdog rate is supplied, not assumed to be the vendor's 256 Hz.
 ## Bounded polling I2C and SPI
 
 `i2c::I2c::inherited` adopts a board-confirmed idle standard/fast-mode byte
-master, preserving its source-established timing/divider configuration. It
+master, preserving its source-established timing/divider configuration and
+CURSRC_FIX_BYPASS[17] policy on both families. Nonempty address-zero requests
+require inherited GCD[21] set and otherwise fail before bus access; empty
+transaction lists remain no-ops. Neither API silently enables general calls. It
 implements embedded-hal seven-bit transactions, merges consecutive same-direction
 operations, uses repeated START on direction changes and NAK on the final read
 of a group. STOP completion and bus release must be observed. One operation-wide
@@ -212,7 +221,8 @@ explicitly unsupported. Arbitration/active errors poison the driver until the
 board quiesces/recreates it; no forced STOP into another master's bus or replay.
 
 `spi::Spi` implements embedded-hal `SpiBus<u8>` for an inherited unpacked
-Motorola master. Each transmitted word drains exactly one RX word using native
+Motorola master; TTELP[18], forbidden for Motorola, is rejected before writes.
+Each transmitted word drains exactly one RX word using native
 32-bit FIFO accesses; unequal transfers pad with zero and discard unmatched RX.
 A shared bounded budget also covers final busy/TX-empty flush. Packed/extended/
 endian FIFO, DMA, slave, network, RX-only and IRQ operation are rejected rather
@@ -250,7 +260,7 @@ ten-bit addresses and empty individual operations remain unsupported.
 SPI deliberately permits **one outstanding byte**, not a pipelined FIFO driver.
 It programs only TFT/RFT to zero while idle, so even a single RX tail reaches the
 IRQ threshold; no hardware timeout or DMA is needed. K1's mixed FIFO word uses
-its direct write alias with STRF reset request suppressed, not `.modify()`.
+its direct write alias with STRF[19] FIFO test selection disabled, not `.modify()`.
 Each TX still drains exactly one RX, with zero padding/discard for unequal
 transfers. The ISR reads status and retains errors before W1C but never reads
 FIFO data or user buffers. SSINTEN RIM/TIM have inverted polarity: idle/cancel
@@ -278,6 +288,9 @@ unpolled future or an expired pre-start deadline transfers nothing.
 
 Models exercise IRQ-before/recheck races, coalesced STOP/data, waker replacement,
 spurious/late IRQs, partial progress, short tails and real Embassy deadlines.
+Safe Arc-backed Wake/drop callbacks reenter IRQ service and timer scheduling to
+check replacement, readiness/error, cancellation, teardown, expiry, overflow,
+pre-init servicing and compare-race behavior.
 Deadline tests substitute RAM for the native counter but use the real timer
 queue/IRQ hook; generated RT24 mtime stays read-only. The separate
 `tools/check-async-bus-oracle.py` compiles31 pinned C/Rust numeric encodings with
@@ -335,8 +348,8 @@ Baseline: ESOS `e0b8d955bdc84957da3b7bba8c89e35ee0d27c2b`, inspected at
 Run `bash embassy-spacemit/check.sh`: rustfmt, no-chip host tests (including actual
 Embassy Timer future wake), each chip's host state/PAC storage tests, Clippy with
 warnings denied for all four selections, three release cross-builds, and eight
-negative feature/architecture gates. Tests total 12/65/65/65 for no-chip/K1/K3-0/
-K3-1, including sparse GPIO banks, full-width direct commands, IRQ-mask
+negative feature/architecture gates. Tests include sparse GPIO banks,
+full-width direct commands, IRQ-mask
 preservation, R-GPIO bounds MFPR encoding/applicability, checked PWM/watchdog arithmetic, serial command
 models, IRQ-backed async cancellation/wakeup/public-trait checks, K3 pinmux
 conflict boundaries, real bus-deadline wake/cancel checks, clock-word preservation

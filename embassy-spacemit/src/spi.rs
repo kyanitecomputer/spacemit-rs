@@ -136,7 +136,7 @@ fn validate_configuration(
     // network or receive-only mode.
     if top & 1 == 0
         || (top >> 5) & 31 != 7
-        || top & ((3 << 1) | (3 << 3) | (1 << 12)) != 0
+        || top & ((3 << 1) | (3 << 3) | (1 << 12) | (1 << 18)) != 0
         || fifo & ((0xf << 16) | (0xf << 12) | (3 << 10)) != 0
         || interrupt & !0x30 != 0
         || network & 1 != 0
@@ -348,5 +348,19 @@ mod tests {
             poisoned: false,
         };
         assert_eq!(engine.execute(|_, _| Ok(())), Err(Error::Overrun));
+    }
+    #[test]
+    fn motorola_ttelp_is_rejected_with_and_without_tte_before_writes() {
+        for tte in [0, 1 << 17] {
+            let mut words = [0u32; 0x100 / 4];
+            words[0] = 1 | (7 << 5) | (1 << 18) | tte;
+            let before = words;
+            let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
+            assert_eq!(
+                unsafe { Spi::inherited(regs, 8) }.err(),
+                Some(Error::UnsupportedMode)
+            );
+            assert_eq!(words, before);
+        }
     }
 }

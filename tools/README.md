@@ -19,6 +19,7 @@ python3 tools/check-c-oracle.py /tmp/spacemit-research/esos-full
 python3 tools/check-async-bus-oracle.py /tmp/spacemit-research/esos-full
 python3 spacemit-ipc/tests/generate_fixtures.py /tmp/spacemit-research/esos-full
 bash tools/build-firmware.sh
+python3 tools/audit-target.py
 nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 # Expected FAILURE: missing board/cache/DA/host/PM inputs; no physical adapter.
 python3 tools/preflight.py docs/physical-contract.template.json
@@ -31,6 +32,19 @@ checks ELF class/ISA/float ABI, executable cold entry, LOAD bounds and overlap,
 separate aligned N308 vectors, actual hooks, C-exact resource bytes/writable
 alignment, and the shipped absent board contract. Reports and copies are in
 `target/integration/`; `.resource_table` is256 bytes, not an empty link probe.
+
+`audit-target.py` disassembles all six linked images and checks actual GPR/FP
+save/restore sets, native widths and stack offsets, FCSR/mstatus ordering,
+N308 hardware swap/PUSH CSRs, RT24 cause/PC capture, and Rust trap dispatch.
+It repeats the strict ELF/ABI/absent-contract gate, checks for linked allocator
+or unwinder symbols, and records image SHA256 and the largest immediate SP
+decrement. That decrement is **not** a whole-program stack bound: indirect
+calls, combined call depth, dynamic allocations and asynchronous trap overhead
+still need board-specific analysis. The fixed trap frames are288 bytes on N308
+and576 bytes on RT24; the main-stack reservation is64KiB, not measured peak use.
+Tests mutate emitted frames to reject missing GPR saves, incorrect FP access
+widths and interrupt re-enabling. This is emitted-code evidence, not physical
+boot/CSR behavior or an exhaustive instruction-set/MMIO-width audit.
 
 `check-c-oracle.py` hashes the pinned librpmi headers/sources, rebuilds and executes
 **unmodified** C Base/context/shmem transport with original host-only RT shims and

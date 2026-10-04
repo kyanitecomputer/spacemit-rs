@@ -408,10 +408,7 @@ fn real_embassy_deadline_wakes_and_cancels_active_transaction() {
 fn adoption_rejects_busy_irqs_zero_deadline_and_preserves_policy() {
     let mut words = [0u32; 0x100 / 4];
     words[0] = (3 << 13) | (1 << 8) | (1 << 16) | (1 << 21);
-    #[cfg(not(feature = "k1-rcpu"))]
-    {
-        words[0] |= 1 << 17;
-    }
+    words[0] |= 1 << 17;
     let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
     let mut state = IrqState::new();
     let adopt = |state: &mut IrqState, timeout| unsafe {
@@ -438,7 +435,6 @@ fn adoption_rejects_busy_irqs_zero_deadline_and_preserves_policy() {
         words[0] & (1 << 8 | 1 << 16 | 1 << 21),
         1 << 8 | 1 << 16 | 1 << 21
     );
-    #[cfg(not(feature = "k1-rcpu"))]
     assert_ne!(words[0] & (1 << 17), 0);
     use embedded_hal_async::i2c::I2c as _;
     let (mut bus, _irq) = unsafe {
@@ -459,4 +455,108 @@ fn adoption_rejects_busy_irqs_zero_deadline_and_preserves_policy() {
     assert_eq!(read, [55]);
     assert_eq!(words, before);
     assert!(!bus.recovery_required());
+}
+
+#[test]
+fn reentrant_waker_drop_on_replace_ready_error_and_cancel() {
+    use std::rc::Rc;
+    for outcome in 0..4 {
+        let s = Rc::new(shared(&[], &[]));
+        inspect(&s, |s| {
+            s.io.status = 0;
+        });
+        let transaction = Transaction::begin(&s, None).unwrap();
+        let nested = s.clone();
+        let (w, _guard) = crate::async_test::reentrant(move || {
+            let wake = inspect(&nested, State::interrupt);
+            if let Some(wake) = wake {
+                wake.wake();
+            }
+        });
+        let mut wait = Wait {
+            shared: &s,
+            ready: TX_EMPTY,
+            transmitting: true,
+            deadline: None,
+        };
+        assert!(
+            Pin::new(&mut wait)
+                .poll(&mut Context::from_waker(&w))
+                .is_pending()
+        );
+        drop(w);
+        if outcome != 3 {
+            let status = match outcome {
+                1 => TX_EMPTY,
+                2 => BUS_ERROR,
+                _ => 0,
+            };
+            inspect(&s, |s| {
+                s.pending = status;
+            });
+            let result = Pin::new(&mut wait).poll(&mut Context::from_waker(Waker::noop()));
+            assert_eq!(result.is_ready(), outcome != 0);
+        }
+        drop(transaction);
+        inspect(&s, |s| assert!(s.waker.is_none()));
+        irq(&s, 0);
+    }
+}
+#[test]
+fn reentrant_teardown_clears_hardware_before_late_irq() {
+    use std::rc::Rc;
+    let words = Box::leak(Box::new([0u32; 0x100 / 4]));
+    words[0] = 3 << 13;
+    let regs = unsafe { Registers::from_ptr(words.as_mut_ptr().cast()) };
+    let storage = Box::leak(Box::new(IrqState::new()));
+    let (bus, irq) = unsafe {
+        I2c::inherited(regs, 8)
+            .unwrap()
+            .into_async(storage, Duration::from_secs(1))
+    }
+    .unwrap();
+    let irq = Rc::new(irq);
+    let nested = irq.clone();
+    let (w, _guard) = crate::async_test::reentrant(move || nested.on_interrupt());
+    critical_section::with(|cs| {
+        bus.state
+            .inner
+            .borrow(cs)
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .waker = Some(w)
+    });
+    drop(bus);
+    irq.on_interrupt();
+}
+
+#[test]
+fn bypass_and_general_call_policy_preserved_in_async_commands_and_cleanup() {
+    let s = shared(&[TX_EMPTY, TX_EMPTY | STOPPED], &[]);
+    inspect(&s, |s| {
+        s.control = inherited_control((3 << 13) | (1 << 17) | (1 << 21)).unwrap()
+    });
+    assert_eq!(
+        complete(transfer(&s, 0, &mut [Operation::Write(&[7])], None)),
+        Ok(())
+    );
+    inspect(&s, |s| {
+        assert!(
+            s.io.commands
+                .iter()
+                .all(|v| v & ((1 << 17) | (1 << 21)) == (1 << 17) | (1 << 21))
+        )
+    });
+    let s = shared(&[], &[]);
+    inspect(&s, |s| s.io.status = BUSY);
+    assert_eq!(complete(transfer(&s, 0, &mut [], None)), Ok(()));
+    assert_eq!(
+        complete(transfer(&s, 0, &mut [Operation::Write(&[7])], None)),
+        Err(Error::UnsupportedMode)
+    );
+    inspect(&s, |s| {
+        assert!(!s.poisoned);
+        assert!(s.io.commands.is_empty() && s.io.tx.is_empty() && s.io.acks.is_empty());
+    });
 }

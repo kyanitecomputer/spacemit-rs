@@ -40,13 +40,13 @@ struct State<I> {
 }
 type Shared<I> = Mutex<RefCell<Option<State<I>>>>;
 impl<I: AsyncIo> State<I> {
-    fn cancel(&mut self) {
+    fn cancel(&mut self) -> Option<Waker> {
         self.io.interrupts(MASKED);
-        self.waker = None;
         if self.dirty {
             self.poisoned = true;
         }
         // No FIFO reset/drain, clock change, disable or CS assertion/deassertion.
+        self.waker.take()
     }
     fn status(&mut self) -> Result<u32, Error> {
         let status = self.io.status();
@@ -151,8 +151,8 @@ impl Spi {
         self.engine.io.interrupts(MASKED);
         #[cfg(feature = "k1-rcpu")]
         {
-            // K1's mixed FIFO word has STRF[19], a reset request. Use its
-            // direct alias and never replay that trigger from the read view.
+            // STRF[19] selects FIFO test access, not a reset trigger. Keep
+            // test access disabled using the conservative direct-write alias.
             let fifo = self.engine.io.0.ssfcr().read().0;
             self.engine
                 .io
@@ -163,15 +163,15 @@ impl Spi {
         #[cfg(not(feature = "k1-rcpu"))]
         self.engine.io.0.ssfcr().modify(|v| v.0 &= !FIFO_THRESHOLDS);
         crate::mailbox::mmio_fence();
-        critical_section::with(|cs| {
-            *state.inner.borrow(cs).borrow_mut() = Some(State {
+        drop(critical_section::with(|cs| {
+            state.inner.borrow(cs).borrow_mut().replace(State {
                 io: self.engine.io,
                 errors: 0,
                 waker: None,
                 dirty: false,
                 poisoned: false,
             })
-        });
+        }));
         Ok((
             AsyncSpi {
                 state,
@@ -225,13 +225,11 @@ impl AsyncSpi<'_> {
 }
 impl Drop for AsyncSpi<'_> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            let mut storage = self.state.inner.borrow(cs).borrow_mut();
-            if let Some(state) = storage.as_mut() {
-                state.cancel();
-            }
-            *storage = None;
-        });
+        drop(critical_section::with(|cs| {
+            let mut removed = self.state.inner.borrow(cs).borrow_mut().take();
+            let wake = removed.as_mut().and_then(State::cancel);
+            (removed, wake)
+        }));
     }
 }
 async fn run_with_deadline<I: AsyncIo>(
@@ -244,7 +242,9 @@ async fn run_with_deadline<I: AsyncIo>(
         Err(_) => {
             // TimeoutFuture can retain its inner future after returning Ready.
             // Disarm/poison BEFORE reporting timeout, not only on later Drop.
-            critical_section::with(|cs| shared.borrow(cs).borrow_mut().as_mut().unwrap().cancel());
+            drop(critical_section::with(|cs| {
+                shared.borrow(cs).borrow_mut().as_mut().unwrap().cancel()
+            }));
             Err(Error::Timeout)
         }
     }
@@ -312,6 +312,7 @@ impl<'a, I: AsyncIo> Transfer<'a, I> {
     async fn finish(&self) -> Result<(), Error> {
         loop {
             check_deadline(self.deadline)?;
+            let mut completed = None;
             let done = critical_section::with(|cs| {
                 let mut storage = self.shared.borrow(cs).borrow_mut();
                 let state = storage.as_mut().unwrap();
@@ -325,9 +326,11 @@ impl<'a, I: AsyncIo> Transfer<'a, I> {
                 }
                 state.io.interrupts(MASKED);
                 state.dirty = false;
-                state.waker = None;
+                completed = state.waker.take();
                 Ok(true)
-            })?;
+            });
+            drop(completed);
+            let done = done?;
             if done {
                 return Ok(());
             }
@@ -339,11 +342,13 @@ impl<'a, I: AsyncIo> Transfer<'a, I> {
 }
 impl<I: AsyncIo> Drop for Transfer<'_, I> {
     fn drop(&mut self) {
-        critical_section::with(|cs| {
-            if let Some(s) = self.shared.borrow(cs).borrow_mut().as_mut() {
-                s.cancel();
-            }
-        });
+        drop(critical_section::with(|cs| {
+            self.shared
+                .borrow(cs)
+                .borrow_mut()
+                .as_mut()
+                .and_then(State::cancel)
+        }));
     }
 }
 struct Wait<'a, I> {
@@ -357,10 +362,13 @@ impl<I: AsyncIo> Future for Wait<'_, I> {
         if let Err(e) = check_deadline(self.deadline) {
             return Poll::Ready(Err(e));
         }
-        critical_section::with(|cs| {
+        let mut incoming = Some(cx.waker().clone());
+        let mut displaced = None;
+        let mut completed = None;
+        let result = critical_section::with(|cs| {
             let mut storage = self.shared.borrow(cs).borrow_mut();
             let state = storage.as_mut().unwrap();
-            state.waker = Some(cx.waker().clone());
+            displaced = state.waker.replace(incoming.take().unwrap());
             state.io.interrupts(
                 UNDERRUN_MASK | COUNT_IRQ | if self.bit == TX_SPACE { TX_IRQ } else { RX_IRQ },
             );
@@ -369,17 +377,19 @@ impl<I: AsyncIo> Future for Wait<'_, I> {
             match state.status() {
                 Err(error) => {
                     state.io.interrupts(MASKED);
-                    state.waker = None;
+                    completed = state.waker.take();
                     Poll::Ready(Err(error))
                 }
                 Ok(status) if status & self.bit != 0 => {
                     state.io.interrupts(MASKED);
-                    state.waker = None;
+                    completed = state.waker.take();
                     Poll::Ready(Ok(()))
                 }
                 Ok(_) => Poll::Pending,
             }
-        })
+        });
+        drop((incoming, displaced, completed));
+        result
     }
 }
 enum Buffers<'a> {
