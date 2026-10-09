@@ -597,6 +597,7 @@ dependencies = [
 [[package]]
 name = "spacemit-pac"
 version = "0.1.0"
+source = "git+https://github.com/kyanitecomputer/spacemit-data?rev=522ef38f0aa8cb90608b0946174f5d746b34d11a#522ef38f0aa8cb90608b0946174f5d746b34d11a"
 
 [[package]]
 name = "spacemit-rpmi"

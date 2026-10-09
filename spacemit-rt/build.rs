@@ -1,6 +1,13 @@
-use std::env;
+use std::{env, fs, path::PathBuf};
 
 fn main() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    for script in ["common.ld", "n308.ld", "rt24-core0.ld", "rt24-core1.ld"] {
+        let source = PathBuf::from("link").join(script);
+        println!("cargo:rerun-if-changed={}", source.display());
+        fs::copy(source, out.join(script)).unwrap();
+    }
+    println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
     let target = env::var("TARGET").unwrap();
     // Rust's stable cfg(target_feature) does not expose RISC-V F/D. Check the

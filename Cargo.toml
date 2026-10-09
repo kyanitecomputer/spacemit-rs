@@ -11,7 +11,7 @@ version = "0.1.0"
 
 [workspace.dependencies]
 zerocopy = { version = "0.8", features = ["derive"] }
-spacemit-pac = { path = "../spacemit-data/spacemit-pac", default-features = false }
+spacemit-pac = { git = "https://github.com/kyanitecomputer/spacemit-data", rev = "522ef38f0aa8cb90608b0946174f5d746b34d11a", default-features = false }
 
 [profile.release]
 codegen-units = 1

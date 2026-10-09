@@ -1,8 +1,10 @@
 # Software validation and packaging
 
 No hardware, Linux boot, PM completion or cache emulation is claimed.
-Run from the workspace root with the generated sibling `spacemit-data` and
-pinned ESOS/source cache available:
+Run from the workspace root with the pinned ESOS/source cache available.
+The PAC is fetched through Cargo's pinned Git dependency; a sibling data
+checkout is not required. Optionally set `SPACEMIT_DATA_SOURCE` to a data
+checkout to run its separate generation/provenance checks:
 
 ```sh
 bash tools/check.sh /tmp/spacemit-research

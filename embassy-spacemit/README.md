@@ -1,7 +1,7 @@
 # embassy-spacemit
 
-`no_std`, allocator-free auxiliary-core HAL consuming the sibling **generated**
-`spacemit-pac`. Edition 2024. It is a source-backed foundation, **not tested on
+`no_std`, allocator-free auxiliary-core HAL consuming the **generated**
+`spacemit-pac` through the workspace's pinned Git dependency. Edition 2024. It is a source-backed foundation, **not tested on
 silicon** and not a complete Linux management/PM replacement. Host tests execute
 state/arithmetic and an actual `embassy_time::Timer` future against a deterministic
 clock; firmware builds compile the typed PAC accesses, without exercising MMIO.

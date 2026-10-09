@@ -1,6 +1,12 @@
 # Integrated auxiliary firmware
 
-One implementation links three **independent**, allocator-free images:
+One implementation links three **independent**, allocator-free images.
+The library's `entry` module supplies the application hooks on RISC-V with a
+selected `board` feature; binaries only provide a panic handler calling
+`spacemit_firmware::entry::halt()`. Downstream applications consume this library
+without referencing or copying another repository's binary source.
+
+Supported images:
 
 | Feature | ISA/runtime | Services |
 | --- | --- | --- |

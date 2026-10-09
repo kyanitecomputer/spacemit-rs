@@ -106,10 +106,12 @@ for core in 0 1; do
     mkdir -p "$out/relocated-link"
     sed "s/  .data : ALIGN(16) {/  .data ALIGN(16) : AT($lma) {/" \
         spacemit-rt/link/common.ld > "$out/relocated-link/common.ld"
+    # Select the test's common script explicitly, not Cargo's packaged original.
+    sed "s|INCLUDE common.ld|INCLUDE $out/relocated-link/common.ld|" \
+        "spacemit-rt/link/rt24-core$core.ld" > "$out/relocated-link/rt24-core$core.ld"
     cargo rustc -p spacemit-rt --example qemu_rt24 --release \
         --target riscv64gc-unknown-none-elf --features rt24-core"$core",link-smoke -- \
-        -C link-arg=-L"$out/relocated-link" -C link-arg=-Lspacemit-rt/link \
-        -C link-arg=-Trt24-core"$core".ld
+        -C link-arg=-T"$out/relocated-link/rt24-core$core.ld"
     elf=$out/qemu-rt24-core$core.elf
     cp "${CARGO_TARGET_DIR:-target}/riscv64gc-unknown-none-elf/release/examples/qemu_rt24" "$elf"
     llvm-readelf -hlS "$elf" > "$out/qemu-rt24-core$core.elf.txt"

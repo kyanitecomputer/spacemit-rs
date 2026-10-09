@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# No hardware. Requires sibling generated data, research inputs, LLVM and QEMU.
+# No hardware. Requires research inputs, LLVM and QEMU; data sources are optional.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 research=${1:-/tmp/spacemit-research}
@@ -24,14 +24,15 @@ if command -v mkimage >/dev/null && command -v dtc >/dev/null; then
 else
     nix-shell -p ubootTools dtc --run 'python3 tools/test_tools.py'
 fi
+if [[ -n ${SPACEMIT_DATA_SOURCE:-} ]]; then
 (
-    cd ../spacemit-data
+    cd "$SPACEMIT_DATA_SOURCE"
     cargo run --locked --manifest-path spacemit-data-gen/Cargo.toml -- --check
     cargo test --locked --manifest-path spacemit-data-gen/Cargo.toml
     bash scripts/check.sh
     python3 scripts/verify-sources.py "$research"
     python3 scripts/verify-source-layout.py "$research"
 )
+fi
 test -z "$(git diff --cached --name-only)"
-test -z "$(git -C ../spacemit-data diff --cached --name-only)"
 echo 'Software-only integrated checks passed; no staged files; physical deployment remains blocked.'

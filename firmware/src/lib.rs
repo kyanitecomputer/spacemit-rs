@@ -2,6 +2,11 @@
 //! Integrated service loop and concrete shared-memory adapter, shared by linked
 //! firmware and the host simulator. No physical management operations exist.
 pub mod contract;
+#[cfg(all(
+    feature = "board",
+    any(target_arch = "riscv32", target_arch = "riscv64")
+))]
+pub mod entry;
 pub mod io;
 pub mod trap;
 use spacemit_ipc::wire::MAX_PAYLOAD;

@@ -2,8 +2,9 @@
 
 Allocator-free, `no_std`, Rust 2024 auxiliary-core runtime, Embassy HAL,
 RPMsg/RPMI libraries and linked firmware for SpacemiT K1 N308 and K3 RT24.
-Uses the sibling generated [spacemit-pac](../spacemit-data/README.md), never
-handwritten MMIO register blocks.
+Uses the generated [spacemit-pac](https://github.com/kyanitecomputer/spacemit-data)
+through a Git dependency pinned to `522ef38f0aa8cb90608b0946174f5d746b34d11a`,
+never handwritten MMIO register blocks. No sibling checkout is required.
 
 **Implemented and software-verified, not hardware-validated. The customer's
 physical Linux end-to-end goal remains blocked. All shipped images contain an
@@ -14,13 +15,13 @@ readiness. Do not deploy the software FIT fixtures.**
 
 | Component | Implemented scope |
 | --- | --- |
-| [PAC](../spacemit-data/provenance/COVERAGE.md) | Complete available-source K1/K3 register corpus, including pinmux; deterministic generated types and distinct AP/RCPU/secure metadata |
+| [PAC](https://github.com/kyanitecomputer/spacemit-data/blob/main/provenance/COVERAGE.md) | Complete available-source K1/K3 register corpus, including pinmux; deterministic generated types and distinct AP/RCPU/secure metadata |
 | [Runtime](spacemit-rt/README.md) | Separate N308/RT24 startup, traps and hard-float context; independent hart1 image; cold-entry/linker checks |
 | [HAL](embassy-spacemit/README.md) | Polling/async UART, GPIO/edge snapshots and async waits, K1/K3 pinmux subsets, PWM, watchdog, polling and IRQ-backed async I²C/SPI, owned clock/reset requests, controllers and native Embassy time/executor/mailbox |
 | [IPC](spacemit-ipc/README.md) | Checked Linux-compatible legacy split rings, C-exact writable resource table, RPMsg NS/receive/reply |
 | [RPMI](spacemit-rpmi/README.md) | Bounded volatile queues and native service wire behavior; physical services default unsupported |
 | [Firmware](firmware/README.md) | Actual linked K1, K3 core1 and experimental core0; shared service-loop host simulator, real IRQ/mailbox callbacks and local critical sections |
-| [Applications](../mcu-runtime/app-coprocessor/spacemit/README.md) | Standalone `mcu-runtime` package reusing the canonical entry and deployment gate; three independent debug/release images |
+| [Applications](https://github.com/kyanitecomputer/mcu-runtime/tree/spacemit-auxiliary/app-coprocessor/spacemit) | Standalone `mcu-runtime` package reusing the canonical entry and deployment gate; three independent debug/release images |
 | [Tools](tools/README.md) | ELF entry/segments/resource and emitted trap-frame gates, reproducible unmodified-C Base oracle, non-deployable FIT structural tests, fail-closed input preflight |
 
 The deployment direction is **vendor K3 core0 plus Rust core1**, not management
@@ -57,7 +58,18 @@ deferred and is not a PAC generation/delivery prerequisite.
 Use Rust **1.98.1**, pinned in `rust-toolchain.toml`, and retain `Cargo.lock`.
 The original 1.85 workspace claim was removed after HAL dependency compilation
 failed on that version. Both hard-float targets are installed by the toolchain.
-Source check inputs are external, not bundled vendor firmware:
+Self-contained Rust checks need only this checkout and Cargo dependencies:
+
+```sh
+cargo test --locked --workspace
+bash embassy-spacemit/check.sh
+bash spacemit-rt/tests/smoke.sh
+bash tools/build-firmware.sh
+```
+
+Source check inputs for the full integration pipeline are external, not bundled
+vendor firmware. Optionally set `SPACEMIT_DATA_SOURCE` to a data checkout to also
+run its separate generation/provenance checks:
 
 ```sh
 bash tools/check.sh /tmp/spacemit-research

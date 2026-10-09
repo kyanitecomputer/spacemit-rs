@@ -15,7 +15,9 @@ Select exactly one feature and its built-in hard-float target:
 | `rt24-core0` | `riscv64gc-unknown-none-elf` (lp64d) | `rt24-core0.ld` | `0x100200000`, hart0 | `0x1006fc000`, 16KiB |
 | `rt24-core1` | same | `rt24-core1.ld` | `0x100800000`, **hart1** | `0x100cfc000`, 16KiB |
 
-Pass `-Lspacemit-rt/link -T<selected-script>` to the linker. K1 also requires
+The crate's build script supplies its linker scripts on Cargo's linker search
+path, including when consumed as a Git dependency. Pass `-T<selected-script>`
+to the linker; no sibling checkout or manual `-L` is needed. K1 also requires
 `--defsym=ENTRY_POINT=<reviewed host esos-entry-point>` **before** the script.
 The K1 cold `Reset_Handler`/`_start` is placed at the supplied 4-byte-aligned DT
 origin in a separate first `.init` section; ECLIC vectors are separately
